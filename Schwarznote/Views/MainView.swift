@@ -84,8 +84,7 @@ struct MainView: View {
                 switch selection.wrappedValue {
                 case .explore: .exploreChannel(navigation.exploreChannel)
                 case .live: .liveCategory(navigation.liveCategory)
-                case .messages: .tab(.messages)
-                case .publish, .search, .settings, .me: nil
+                case .messages, .publish, .search, .settings, .me: nil
                 }
             },
             set: { item in
@@ -129,7 +128,7 @@ struct MainView: View {
                         } label: {
                             let isLiveActive = selection.wrappedValue == .live
                             Text(TabID.live.title)
-                                .font(.system(size: 12, weight: isLiveActive ? .medium : .regular))
+                                .appFont(.custom(size: 12, bold: isLiveActive))
                                 .foregroundStyle(isLiveActive ? .primary : .secondary)
                                 .padding(.leading, 26)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -163,10 +162,15 @@ struct MainView: View {
                     }
                 }
 
-                // 一级：消息
-                sidebarPrimaryLabel(tab: .messages, isSelected: selection.wrappedValue == .messages)
-                    .padding(.vertical, 2)
-                    .tag(SidebarItem.tab(.messages))
+                // 一级：消息（与「发现」保持完全一致的选中高亮效果，不让系统底色盖住图标）
+                Button {
+                    selection.wrappedValue = .messages
+                } label: {
+                    sidebarPrimaryLabel(tab: .messages, isSelected: selection.wrappedValue == .messages)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, 2)
             }
             .listStyle(.sidebar)
 
@@ -188,7 +192,7 @@ struct MainView: View {
                 .foregroundStyle(isSelected ? Color(nsColor: .controlAccentColor) : .primary)
                 .frame(width: 18, alignment: .center)
             Text(tab.title)
-                .font(.system(size: 14, weight: .medium))
+                .appFont(.custom(size: 14, bold: false))
                 .foregroundStyle(.primary)
             Spacer(minLength: 0)
         }
@@ -228,7 +232,7 @@ struct MainView: View {
     /// Level-2 sidebar item: text only, smaller font, aligned with the level-1 title text (26pt).
     private func sidebarSubItem(_ title: String, isSelected: Bool) -> some View {
         Text(title)
-            .font(.system(size: 12, weight: isSelected ? .medium : .regular))
+            .appFont(.custom(size: 12, bold: isSelected))
             .foregroundStyle(isSelected ? .primary : .secondary)
             .padding(.leading, 26)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -237,7 +241,7 @@ struct MainView: View {
     /// Level-3 sidebar item (live categories under 发现 → 直播): text only, deeper indent.
     private func sidebarThirdItem(_ title: String, isSelected: Bool) -> some View {
         Text(title)
-            .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+            .appFont(.custom(size: 11.5, bold: isSelected))
             .foregroundStyle(isSelected ? .primary : .secondary)
             .padding(.leading, 40)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -145,10 +145,12 @@ struct MessagesView: View {
         }
     }
 
+    private let notificationColumns = [GridItem(.adaptive(minimum: 205, maximum: 265), spacing: 18)]
+
     private func notificationsList(kind: NotificationKind) -> some View {
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 20) {
                     Color.clear
                         .frame(height: 0)
                         .id(ScrollTop.id)
@@ -158,12 +160,14 @@ struct MessagesView: View {
                     } else if notifications.items.isEmpty, !notifications.isLoading {
                         ContentUnavailableView("暂时没有\(kind.title)", systemImage: "bell.slash")
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 48)
+                            .padding(.vertical, 64)
                     }
 
-                    ForEach(notifications.items) { message in
-                        NotificationRow(message: message)
-                            .task { await notifications.loadMoreIfNeeded(current: message) }
+                    LazyVGrid(columns: notificationColumns, spacing: 20) {
+                        ForEach(notifications.items) { message in
+                            NotificationCard(message: message, kind: kind)
+                                .task { await notifications.loadMoreIfNeeded(current: message) }
+                        }
                     }
 
                     if notifications.isLoading {
@@ -172,9 +176,39 @@ struct MessagesView: View {
                             .padding(.vertical, 16)
                     }
                 }
-                .frame(maxWidth: 780)
-                .frame(maxWidth: .infinity)
                 .padding(20)
+            }
+            .overlay(alignment: .bottomTrailing) {
+                GlassContainer(spacing: 10) {
+                    VStack(spacing: 10) {
+                        Button {
+                            withAnimation(.snappy(duration: 0.28)) {
+                                scroll.scrollTo(ScrollTop.id, anchor: .top)
+                            }
+                        } label: {
+                            Image(systemName: "arrow.up.to.line")
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
+                                .liquidGlass(Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .help("返回顶部")
+
+                        Button {
+                            refreshNonce += 1
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(width: 38, height: 38)
+                                .contentShape(Circle())
+                                .liquidGlass(Circle(), interactive: true)
+                        }
+                        .buttonStyle(.plain)
+                        .help("刷新消息")
+                    }
+                }
+                .padding(22)
             }
             .onChange(of: isActive, initial: true) { _, active in
                 if active {
@@ -253,45 +287,169 @@ private struct ChatRowGlass: ViewModifier {
     }
 }
 
-struct NotificationRow: View {
+/// Explore-style vertical Liquid Glass card for 评论和@ / 赞和收藏 / 新增关注 notifications.
+struct NotificationCard: View {
     let message: NotificationMessage
+    let kind: NotificationKind
+
+    @State private var isHovered = false
+
+    private var badgeIcon: String {
+        switch kind {
+        case .mentions: "bubble.left.fill"
+        case .likes: message.title.contains("收藏") ? "star.fill" : "heart.fill"
+        case .connections: "person.badge.plus.fill"
+        }
+    }
+
+    private var badgeTint: Color {
+        switch kind {
+        case .mentions: Color(nsColor: .controlAccentColor)
+        case .likes: Color.accentColor
+        case .connections: .teal
+        }
+    }
+
+    private var hue: Double {
+        Double(message.id.unicodeScalars.reduce(0) { $0 &+ Int($1.value) } % 360) / 360
+    }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            if let user = message.user {
-                AvatarView(author: user, size: 44)
+        VStack(alignment: .leading, spacing: 0) {
+            if kind == .connections {
+                connectionHeader
+            } else {
+                noteCoverHeader
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 8) {
-                    Text(message.user?.nickname ?? "")
-                        .font(.callout.weight(.semibold))
-                    Text(message.title)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 8) {
                 if let content = message.content, !content.isEmpty {
-                    Text(content)
-                        .font(.callout)
-                        .lineLimit(3)
-                        .textSelection(.enabled)
-                }
-                if let time = message.time {
-                    Text(time, format: .relative(presentation: .named))
-                        .font(.caption)
+                    RichNoteText(rawText: content, emojiSize: 15, onOpenLink: { _ in })
+                        .appFont(.callout)
+                        .lineLimit(2, reservesSpace: true)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text(message.title.isEmpty ? kind.title : message.title)
+                        .appFont(.callout)
                         .foregroundStyle(.secondary)
+                        .lineLimit(2, reservesSpace: true)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                HStack(spacing: 6) {
+                    if let user = message.user {
+                        AvatarView(author: user, size: 20)
+                        Text(user.nickname)
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    if let time = message.time {
+                        Text(time, format: .relative(presentation: .named))
+                            .appFont(.caption2)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                    }
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            if let url = message.imageURL {
-                AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { Color.secondary.opacity(0.15) }
-                    .frame(width: 64, height: 64)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
         }
-        .padding(14)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .liquidGlass(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .liquidGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .shadow(
+            color: .black.opacity(isHovered ? 0.16 : 0.06),
+            radius: isHovered ? 12 : 4,
+            y: isHovered ? 4 : 2
+        )
+        .scaleEffect(isHovered ? 1.012 : 1)
+        .animation(.easeOut(duration: 0.15), value: isHovered)
+        .onHover { isHovered = $0 }
+    }
+
+    private var noteCoverHeader: some View {
+        Color.clear
+            .aspectRatio(4.0 / 3.0, contentMode: .fit)
+            .overlay {
+                if let url = message.imageURL {
+                    AsyncImage(url: url) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        fallbackGradient
+                    }
+                    .clipped()
+                } else {
+                    fallbackGradient
+                        .overlay {
+                            Image(systemName: badgeIcon)
+                                .font(.title)
+                                .foregroundStyle(.white.opacity(0.65))
+                        }
+                }
+            }
+            .clipped()
+            .overlay(alignment: .topLeading) {
+                actionBadge
+                    .padding(10)
+            }
+    }
+
+    private var connectionHeader: some View {
+        Color.clear
+            .aspectRatio(4.0 / 3.0, contentMode: .fit)
+            .overlay {
+                LinearGradient(
+                    colors: [
+                        Color(hue: hue, saturation: 0.28, brightness: 0.90).opacity(0.65),
+                        Color(hue: (hue + 0.08).truncatingRemainder(dividingBy: 1), saturation: 0.35, brightness: 0.78).opacity(0.65),
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                .overlay {
+                    if let user = message.user {
+                        AvatarView(author: user, size: 68)
+                            .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
+                    } else {
+                        Image(systemName: "person.crop.circle.fill")
+                            .font(.system(size: 56))
+                            .foregroundStyle(.white.opacity(0.85))
+                    }
+                }
+            }
+            .clipped()
+            .overlay(alignment: .topLeading) {
+                actionBadge
+                    .padding(10)
+            }
+    }
+
+    private var actionBadge: some View {
+        HStack(spacing: 4) {
+            Image(systemName: badgeIcon)
+                .font(.caption2.bold())
+            Text(message.title.isEmpty ? kind.title : message.title)
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .liquidGlass(Capsule(), tint: badgeTint.opacity(0.75))
+    }
+
+    private var fallbackGradient: some View {
+        LinearGradient(
+            colors: [
+                Color(hue: hue, saturation: 0.35, brightness: 0.85),
+                Color(hue: hue, saturation: 0.55, brightness: 0.62),
+            ],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
     }
 }

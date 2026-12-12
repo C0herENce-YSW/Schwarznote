@@ -37,6 +37,7 @@ struct SchwarznoteApp: App {
                 .environment(navigation)
                 .environment(layoutSettings)
                 .environment(appearance)
+                .environment(\.font, appearance.font(.body))
                 .background(PressMonitor(center: shortcuts))
         }
         .windowStyle(.hiddenTitleBar)

@@ -22,6 +22,7 @@ struct NoteDetailView: View {
     @State private var mediaIndex = 0
     @State private var showsMediaFullScreen = false
     @State private var showingSharePopover = false
+    @State private var showingEmojiPicker = false
     @State private var copiedFeedback = false
     @FocusState private var composerFocused: Bool
     private let focusComposerOnOpen: Bool
@@ -238,7 +239,7 @@ struct NoteDetailView: View {
                     HStack(spacing: 10) {
                         AvatarView(author: author, size: 36)
                         Text(author.nickname)
-                            .font(.headline)
+                            .appFont(.headline)
                             .lineLimit(1)
                     }
                     .contentShape(Rectangle())
@@ -264,9 +265,8 @@ struct NoteDetailView: View {
         VStack(alignment: .leading, spacing: 12) {
             let titleText = model.detail?.title.isEmpty == false ? model.detail!.title : note.title
             if !titleText.isEmpty {
-                Text(titleText)
-                    .font(.title3.bold())
-                    .textSelection(.enabled)
+                RichNoteText(rawText: titleText, emojiSize: 20, onOpenLink: openLink)
+                    .appFont(.title3Bold)
             }
 
             if let detail = model.detail {
@@ -277,14 +277,14 @@ struct NoteDetailView: View {
                         mentions: detail.mentions,
                         onOpenLink: openLink
                     )
-                    .font(.body)
+                    .appFont(.body)
                     .lineSpacing(4)
                 }
                 let meta = [detail.time?.formatted(date: .abbreviated, time: .omitted), detail.ipLocation]
                     .compactMap { $0 }.joined(separator: " · ")
                 if !meta.isEmpty {
                     Text(meta)
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                 }
             } else if let error = model.loadError {
@@ -399,73 +399,10 @@ struct NoteDetailView: View {
         }
     }
 
-    // MARK: - Actions & composer (above comments)
+    // MARK: - Actions & composer (single compact row above comments)
 
     private var interactionSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let detail = model.detail {
-                GlassContainer(spacing: 10) {
-                    HStack(spacing: 10) {
-                        Button {
-                            requireLogin { await model.toggleLike(client: auth.client) }
-                        } label: {
-                            Label(detail.likes, systemImage: detail.liked ? "heart.fill" : "heart")
-                                .foregroundStyle(detail.liked ? Color.accentColor : .primary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .contentShape(Capsule())
-                                .liquidGlass(
-                                    Capsule(),
-                                    tint: detail.liked ? Color.accentColor.opacity(0.22) : nil,
-                                    interactive: true
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help(shortcutHelp("点赞", for: .like))
-
-                        Button {
-                            requireLogin { await model.toggleCollect(client: auth.client) }
-                        } label: {
-                            Label(detail.collects, systemImage: detail.collected ? "star.fill" : "star")
-                                .foregroundStyle(detail.collected ? Color.accentColor : .primary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .contentShape(Capsule())
-                                .liquidGlass(
-                                    Capsule(),
-                                    tint: detail.collected ? Color.accentColor.opacity(0.22) : nil,
-                                    interactive: true
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help(shortcutHelp("收藏", for: .collect))
-
-                        Button {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                showingSharePopover.toggle()
-                            }
-                        } label: {
-                            Label(copiedFeedback ? "已复制" : "分享",
-                                  systemImage: copiedFeedback ? "checkmark" : "arrowshape.turn.up.right")
-                                .foregroundStyle(copiedFeedback ? Color.green : .primary)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .contentShape(Capsule())
-                                .liquidGlass(
-                                    Capsule(),
-                                    tint: copiedFeedback ? Color.green.opacity(0.22) : nil,
-                                    interactive: true
-                                )
-                        }
-                        .buttonStyle(.plain)
-                        .help("分享笔记")
-
-                        Spacer()
-                    }
-                }
-                .font(.callout)
-            }
-
+        VStack(alignment: .leading, spacing: 8) {
             if let replyTarget {
                 HStack {
                     Text("回复 \(replyTarget.author.nickname)")
@@ -484,17 +421,112 @@ struct NoteDetailView: View {
 
             GlassContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    TextField(replyTarget.map { "回复 \($0.author.nickname)…" } ?? "说点什么…", text: $draft)
-                        .textFieldStyle(.plain)
-                        .focused($composerFocused)
-                        .onSubmit(send)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .liquidGlass(Capsule(), interactive: true)
+                    // Comment input pill with inline Xiaohongshu emoji picker & send button
+                    HStack(spacing: 6) {
+                        TextField(replyTarget.map { "回复 \($0.author.nickname)…" } ?? "说点什么…", text: $draft)
+                            .textFieldStyle(.plain)
+                            .focused($composerFocused)
+                            .onSubmit(send)
 
-                    Button("发送", action: send)
-                        .liquidGlassButton(prominent: true)
-                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button {
+                            showingEmojiPicker.toggle()
+                        } label: {
+                            Image(systemName: "face.smiling")
+                                .font(.body)
+                                .foregroundStyle(showingEmojiPicker ? Color(nsColor: .controlAccentColor) : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("插入小红书表情")
+                        .popover(isPresented: $showingEmojiPicker, arrowEdge: .top) {
+                            XHSEmojiPicker { token in
+                                draft += token
+                                composerFocused = true
+                            }
+                        }
+
+                        if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Button(action: send) {
+                                Image(systemName: "arrow.up.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(Color(nsColor: .controlAccentColor))
+                            }
+                            .buttonStyle(.plain)
+                            .help("发送评论")
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
+                    .liquidGlass(Capsule(), interactive: true)
+
+                    if let detail = model.detail {
+                        Button {
+                            requireLogin { await model.toggleLike(client: auth.client) }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: detail.liked ? "heart.fill" : "heart")
+                                    .font(.callout)
+                                Text(detail.likes)
+                                    .font(.caption.monospacedDigit())
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(detail.liked ? Color.accentColor : .primary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .contentShape(Capsule())
+                            .liquidGlass(
+                                Capsule(),
+                                tint: detail.liked ? Color.accentColor.opacity(0.22) : nil,
+                                interactive: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .help(shortcutHelp("点赞", for: .like))
+
+                        Button {
+                            requireLogin { await model.toggleCollect(client: auth.client) }
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: detail.collected ? "star.fill" : "star")
+                                    .font(.callout)
+                                Text(detail.collects)
+                                    .font(.caption.monospacedDigit())
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(detail.collected ? Color.accentColor : .primary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .contentShape(Capsule())
+                            .liquidGlass(
+                                Capsule(),
+                                tint: detail.collected ? Color.accentColor.opacity(0.22) : nil,
+                                interactive: true
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .fixedSize()
+                        .help(shortcutHelp("收藏", for: .collect))
+
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                showingSharePopover.toggle()
+                            }
+                        } label: {
+                            Image(systemName: copiedFeedback ? "checkmark" : "arrowshape.turn.up.right")
+                                .font(.callout)
+                                .foregroundStyle(copiedFeedback ? Color.green : .primary)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Circle())
+                                .liquidGlass(
+                                    Circle(),
+                                    tint: copiedFeedback ? Color.green.opacity(0.22) : nil,
+                                    interactive: true
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .help("分享笔记")
+                    }
                 }
             }
         }
@@ -551,6 +583,7 @@ struct NoteDetailView: View {
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        showingEmojiPicker = false
         let target = replyTarget
         requireLogin {
             if await model.post(text, replyingTo: target, client: auth.client) {
@@ -581,14 +614,14 @@ struct CommentRow: View {
                 HStack(spacing: 6) {
                     Button(action: onOpenAuthor) {
                         Text(comment.author.nickname)
-                            .font(.caption.weight(.semibold))
+                            .appFont(.captionBold)
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
 
                     if comment.isByNoteAuthor {
                         Text("作者")
-                            .font(.caption2.bold())
+                            .appFont(.caption2)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
                             .foregroundStyle(Color.accentColor)
@@ -600,9 +633,10 @@ struct CommentRow: View {
                     rawText: comment.content,
                     mentions: comment.mentions,
                     replyPrefix: comment.replyTo.map { ($0, comment.replyToAuthor) },
+                    emojiSize: 16,
                     onOpenLink: onOpenLink
                 )
-                .font(.callout)
+                .appFont(.callout)
 
                 HStack(spacing: 12) {
                     let meta = [comment.time?.formatted(.relative(presentation: .named)), comment.ipLocation]

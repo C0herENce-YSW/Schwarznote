@@ -342,7 +342,7 @@ private struct NativeNoteComposer: View {
         VStack(alignment: .leading, spacing: 14) {
             TextField("填写标题会有更多赞哦…", text: $title)
                 .textFieldStyle(.plain)
-                .font(.title3.weight(.semibold))
+                .appFont(.title3Bold)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .liquidGlass(RoundedRectangle(cornerRadius: 12, style: .continuous), interactive: true)
@@ -350,14 +350,14 @@ private struct NativeNoteComposer: View {
             ZStack(alignment: .topLeading) {
                 if bodyText.isEmpty {
                     Text("填写正文内容，记录此刻的想法…")
-                        .font(.body)
+                        .appFont(.body)
                         .foregroundStyle(.tertiary)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 14)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $bodyText)
-                    .font(.body)
+                    .appFont(.body)
                     .scrollContentBackground(.hidden)
                     .padding(10)
                     .frame(minHeight: 150)

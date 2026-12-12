@@ -204,7 +204,7 @@ private struct BubbleLook: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .font(.callout)
+            .appFont(.callout)
             .foregroundStyle(isMine ? Color.white : Color.primary)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)

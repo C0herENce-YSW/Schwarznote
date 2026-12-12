@@ -196,7 +196,7 @@ private struct LiveRoomCard: View {
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(room.title)
-                    .font(.callout.weight(.medium))
+                    .appFont(.callout)
                     .lineLimit(2, reservesSpace: true)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -204,7 +204,7 @@ private struct LiveRoomCard: View {
                 HStack(spacing: 6) {
                     AvatarView(author: room.host, size: 20)
                     Text(room.host.nickname)
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     Spacer(minLength: 0)

@@ -80,6 +80,59 @@ struct SettingsView: View {
                     }
                     .padding(.vertical, 4)
 
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("全局字体")
+                                Text("当前：\(appearance.fontPreset.title)（\(appearance.fontPreset.subtitle)）")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155, maximum: 220), spacing: 10)], spacing: 10) {
+                            ForEach(AppFontPreset.allCases) { fontOption in
+                                let isSelected = appearance.fontPreset == fontOption
+                                Button {
+                                    withAnimation(.snappy(duration: 0.22)) {
+                                        appearance.fontPreset = fontOption
+                                    }
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        HStack {
+                                            Text(fontOption.title)
+                                                .font(fontOption.font(size: 13.5, bold: true))
+                                                .foregroundStyle(.primary)
+                                                .lineLimit(1)
+                                            Spacer(minLength: 4)
+                                            if isSelected {
+                                                Image(systemName: "checkmark.circle.fill")
+                                                    .font(.caption)
+                                                    .foregroundStyle(Color(nsColor: .controlAccentColor))
+                                            }
+                                        }
+                                        Text("落霞与孤鹜齐飞 2026")
+                                            .font(fontOption.font(size: 12, bold: false))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(1)
+                                    }
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .liquidGlass(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous),
+                                        tint: isSelected ? Color(nsColor: .controlAccentColor).opacity(0.18) : nil,
+                                        interactive: true
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+
                     Button {
                         showingNoteLayout = true
                     } label: {

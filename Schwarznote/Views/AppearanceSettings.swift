@@ -2,12 +2,146 @@
 //  AppearanceSettings.swift
 //  Schwarznote
 //
-//  Persisted global background tint settings, defaulting to a warm book-paper pale yellow.
+//  Persisted global appearance settings:
+//  - Global background tint (defaults to warm book-paper pale yellow)
+//  - Global font family (defaults to classic iOS 7 thin: Helvetica Neue Light + STHeitiSC-Light)
 //
 
 import AppKit
 import Observation
 import SwiftUI
+
+// MARK: - Global Font Presets
+
+enum AppFontPreset: String, CaseIterable, Identifiable, Sendable {
+    case ios7Thin
+    case hiragino
+    case pingFangLight
+    case pingFangRegular
+    case songti
+    case kaiti
+    case system
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .ios7Thin: "iOS 7 经典细体"
+        case .hiragino: "冬青黑体"
+        case .pingFangLight: "苹方细体"
+        case .pingFangRegular: "苹方常规"
+        case .songti: "书卷宋体"
+        case .kaiti: "手写楷体"
+        case .system: "跟随系统"
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .ios7Thin: "Helvetica Neue Light + 华文细黑"
+        case .hiragino: "Hiragino Sans GB W3"
+        case .pingFangLight: "PingFang SC Light"
+        case .pingFangRegular: "PingFang SC Regular"
+        case .songti: "宋体-简 细体"
+        case .kaiti: "楷体-简"
+        case .system: "macOS 默认系统字体"
+        }
+    }
+
+    func font(size: CGFloat, bold: Bool = false) -> Font {
+        switch self {
+        case .ios7Thin:
+            let latin = bold ? "HelveticaNeue-Medium" : "HelveticaNeue-Light"
+            let cjk = bold ? "STHeitiSC-Medium" : "STHeitiSC-Light"
+            return Self.cascadedFont(primary: latin, fallback: cjk, size: size)
+        case .hiragino:
+            let name = bold ? "HiraginoSansGB-W6" : "HiraginoSansGB-W3"
+            return Self.namedFont(name, size: size)
+        case .pingFangLight:
+            let name = bold ? "PingFangSC-Medium" : "PingFangSC-Light"
+            return Self.namedFont(name, size: size)
+        case .pingFangRegular:
+            let name = bold ? "PingFangSC-Semibold" : "PingFangSC-Regular"
+            return Self.namedFont(name, size: size)
+        case .songti:
+            let name = bold ? "STSongti-SC-Bold" : "STSongti-SC-Light"
+            return Self.namedFont(name, size: size)
+        case .kaiti:
+            let name = bold ? "STKaitiSC-Bold" : "STKaitiSC-Regular"
+            return Self.namedFont(name, size: size)
+        case .system:
+            return .system(size: size, weight: bold ? .semibold : .regular)
+        }
+    }
+
+    private static func cascadedFont(primary: String, fallback: String, size: CGFloat) -> Font {
+        let fallbackDesc = NSFontDescriptor(name: fallback, size: size)
+        let primaryDesc = NSFontDescriptor(name: primary, size: size)
+            .addingAttributes([.cascadeList: [fallbackDesc]])
+        if let nsFont = NSFont(descriptor: primaryDesc, size: size) {
+            return Font(nsFont)
+        }
+        return namedFont(fallback, size: size)
+    }
+
+    private static func namedFont(_ name: String, size: CGFloat) -> Font {
+        if let nsFont = NSFont(name: name, size: size) {
+            return Font(nsFont)
+        }
+        return .system(size: size)
+    }
+}
+
+enum AppTextStyle: Sendable {
+    case title
+    case title2
+    case title3Bold
+    case headline
+    case body
+    case callout
+    case calloutMedium
+    case subheadline
+    case caption
+    case captionBold
+    case caption2
+    case custom(size: CGFloat, bold: Bool = false)
+
+    var spec: (size: CGFloat, bold: Bool) {
+        switch self {
+        case .title: (26, true)
+        case .title2: (20, true)
+        case .title3Bold: (17, true)
+        case .headline: (14.5, true)
+        case .body: (14, false)
+        case .callout: (13, false)
+        case .calloutMedium: (13, true)
+        case .subheadline: (12.5, false)
+        case .caption: (11.5, false)
+        case .captionBold: (11.5, true)
+        case .caption2: (10.5, false)
+        case .custom(let size, let bold): (size, bold)
+        }
+    }
+}
+
+private struct AppFontModifier: ViewModifier {
+    @Environment(AppearanceSettings.self) private var appearance
+    let style: AppTextStyle
+
+    func body(content: Content) -> some View {
+        let spec = style.spec
+        content.font(appearance.font(size: spec.size, bold: spec.bold))
+    }
+}
+
+extension View {
+    /// Applies the user's selected global font preset (default: iOS 7 classic thin) at the given style.
+    func appFont(_ style: AppTextStyle) -> some View {
+        modifier(AppFontModifier(style: style))
+    }
+}
+
+// MARK: - Global Background Presets
 
 enum AppBackgroundPreset: String, CaseIterable, Identifiable, Sendable {
     case paper
@@ -98,10 +232,15 @@ final class AppearanceSettings {
         static let customR = "appBackgroundCustomR"
         static let customG = "appBackgroundCustomG"
         static let customB = "appBackgroundCustomB"
+        static let fontPreset = "appFontPreset"
     }
 
     var preset: AppBackgroundPreset {
         didSet { UserDefaults.standard.set(preset.rawValue, forKey: Key.preset) }
+    }
+
+    var fontPreset: AppFontPreset {
+        didSet { UserDefaults.standard.set(fontPreset.rawValue, forKey: Key.fontPreset) }
     }
 
     var customRed: Double
@@ -116,6 +255,12 @@ final class AppearanceSettings {
             preset = .paper
         }
 
+        if let rawFont = defaults.string(forKey: Key.fontPreset), let savedFont = AppFontPreset(rawValue: rawFont) {
+            fontPreset = savedFont
+        } else {
+            fontPreset = .ios7Thin
+        }
+
         if defaults.object(forKey: Key.customR) != nil {
             customRed = defaults.double(forKey: Key.customR)
             customGreen = defaults.double(forKey: Key.customG)
@@ -125,6 +270,15 @@ final class AppearanceSettings {
             customGreen = 0.949
             customBlue = 0.875
         }
+    }
+
+    func font(size: CGFloat, bold: Bool = false) -> Font {
+        fontPreset.font(size: size, bold: bold)
+    }
+
+    func font(_ style: AppTextStyle) -> Font {
+        let spec = style.spec
+        return fontPreset.font(size: spec.size, bold: spec.bold)
     }
 
     var customColor: Color {

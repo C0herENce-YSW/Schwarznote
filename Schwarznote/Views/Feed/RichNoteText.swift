@@ -58,16 +58,21 @@ enum NoteLink: Hashable {
     }
 }
 
-/// Renders note text or comment text with clickable `#话题` and `@用户` inline links.
+/// Renders note text or comment text with clickable `#话题`, `@用户` inline links,
+/// and official Xiaohongshu inline emoji images (e.g. `[笑哭R]`, `[赞R]`, `[doge]`).
 struct RichNoteText: View {
     let rawText: String
     var tags: [NoteTag] = []
     var mentions: [Author] = []
     var replyPrefix: (nickname: String, author: Author?)? = nil
+    var emojiSize: CGFloat = 18
     let onOpenLink: (NoteLink) -> Void
 
+    @State private var emojiStore = XHSEmojiStore.shared
+
     var body: some View {
-        Text(attributed)
+        let _ = emojiStore.revision
+        composedText
             .textSelection(.enabled)
             .environment(\.openURL, OpenURLAction { url in
                 if let link = NoteLink(url: url) {
@@ -78,22 +83,54 @@ struct RichNoteText: View {
             })
     }
 
-    private var attributed: AttributedString {
-        Self.build(rawText: rawText, tags: tags, mentions: mentions, replyPrefix: replyPrefix)
+    private enum Segment {
+        case text(AttributedString)
+        case emoji(String)
     }
 
-    static func build(
+    private var composedText: Text {
+        let segments = Self.buildSegments(
+            rawText: rawText,
+            tags: tags,
+            mentions: mentions,
+            replyPrefix: replyPrefix
+        )
+        var combined = Text("")
+        for segment in segments {
+            switch segment {
+            case .text(let attr):
+                combined = combined + Text(attr)
+            case .emoji(let token):
+                if let cgImage = emojiStore.inlineCGImage(for: token, pointSize: emojiSize) {
+                    combined = combined + Text(Image(decorative: cgImage, scale: 2.0)).baselineOffset(-3)
+                } else {
+                    combined = combined + Text(token)
+                }
+            }
+        }
+        return combined
+    }
+
+    private static func buildSegments(
         rawText: String,
         tags: [NoteTag] = [],
         mentions: [Author] = [],
         replyPrefix: (nickname: String, author: Author?)? = nil
-    ) -> AttributedString {
-        var result = AttributedString()
+    ) -> [Segment] {
+        var segments: [Segment] = []
+        var buffer = AttributedString()
+
+        func flushBuffer() {
+            if !buffer.characters.isEmpty {
+                segments.append(.text(buffer))
+                buffer = AttributedString()
+            }
+        }
 
         if let replyPrefix {
             var prefix = AttributedString("回复 ")
             prefix.foregroundColor = .secondary
-            result.append(prefix)
+            buffer.append(prefix)
 
             var target = AttributedString(replyPrefix.nickname)
             target.font = .callout.bold()
@@ -101,18 +138,19 @@ struct RichNoteText: View {
                 target.link = url
                 target.foregroundColor = Color(nsColor: .linkColor)
             }
-            result.append(target)
+            buffer.append(target)
 
             var colon = AttributedString("：")
             colon.foregroundColor = .secondary
-            result.append(colon)
+            buffer.append(colon)
         }
 
         // Build ordered regex matching:
         // 1. `#topic[话题]#`
-        // 2. Known `@nickname` from `mentions` (longest first)
-        // 3. Known `#tagName` from `tags` (longest first, when not followed by `[话题]#`)
-        // 4. Fallback `@username` pattern
+        // 2. Official Xiaohongshu emoji tokens `[xxx]`
+        // 3. Known `@nickname` from `mentions` (longest first)
+        // 4. Known `#tagName` from `tags` (longest first, when not followed by `[话题]#`)
+        // 5. Fallback `@username` pattern
         let sortedMentions = mentions
             .filter { !$0.nickname.isEmpty }
             .sorted { $0.nickname.count > $1.nickname.count }
@@ -123,7 +161,10 @@ struct RichNoteText: View {
             .filter { !$0.isEmpty }
             .sorted { $0.count > $1.count }
 
-        var patterns: [String] = [#"#([^#\r\n]+)\[话题\]#"#]
+        var patterns: [String] = [
+            #"#([^#\r\n]+)\[话题\]#"#,
+            #"\[[^\[\]\r\n]{1,12}\]"#,
+        ]
         for author in sortedMentions {
             patterns.append("@" + NSRegularExpression.escapedPattern(for: author.nickname))
         }
@@ -144,7 +185,7 @@ struct RichNoteText: View {
                 let range = match.range
                 if range.location > cursor {
                     let plain = nsText.substring(with: NSRange(location: cursor, length: range.location - cursor))
-                    result.append(AttributedString(plain))
+                    buffer.append(AttributedString(plain))
                 }
 
                 let token = nsText.substring(with: range)
@@ -152,26 +193,28 @@ struct RichNoteText: View {
                     let topic = String(token.dropFirst().dropLast(5)).trimmingCharacters(in: .whitespacesAndNewlines)
                     if !topic.isEmpty {
                         seenTopics.insert(topic)
-                        result.append(makeLink("#\(topic)", link: .topic(topic)))
-                        // Add a separator space if the next character isn't already whitespace or newline.
+                        buffer.append(makeLink("#\(topic)", link: .topic(topic)))
                         let nextLoc = range.location + range.length
                         if nextLoc < nsText.length {
                             let nextChar = nsText.substring(with: NSRange(location: nextLoc, length: 1))
                             if nextChar.rangeOfCharacter(from: .whitespacesAndNewlines) == nil {
-                                result.append(AttributedString(" "))
+                                buffer.append(AttributedString(" "))
                             }
                         }
                     }
+                } else if token.hasPrefix("[") && token.hasSuffix("]"), XHSEmojiCatalog.urlByToken[token] != nil {
+                    flushBuffer()
+                    segments.append(.emoji(token))
                 } else if token.hasPrefix("@") {
                     let name = String(token.dropFirst())
                     let author = mentionByName[name] ?? Author(id: "", nickname: name, avatarURL: nil)
-                    result.append(makeLink("@\(name)", link: .mention(author)))
+                    buffer.append(makeLink("@\(name)", link: .mention(author)))
                 } else if token.hasPrefix("#") {
                     let topic = String(token.dropFirst())
                     seenTopics.insert(topic)
-                    result.append(makeLink("#\(topic)", link: .topic(topic)))
+                    buffer.append(makeLink("#\(topic)", link: .topic(topic)))
                 } else {
-                    result.append(AttributedString(token))
+                    buffer.append(AttributedString(token))
                 }
 
                 cursor = range.location + range.length
@@ -179,10 +222,10 @@ struct RichNoteText: View {
 
             if cursor < nsText.length {
                 let tail = nsText.substring(with: NSRange(location: cursor, length: nsText.length - cursor))
-                result.append(AttributedString(tail))
+                buffer.append(AttributedString(tail))
             }
         } else {
-            result.append(AttributedString(rawText.replacingOccurrences(of: "[话题]#", with: " ")))
+            buffer.append(AttributedString(rawText.replacingOccurrences(of: "[话题]#", with: " ")))
         }
 
         // Append any tags from `tag_list` that weren't already embedded in `desc`.
@@ -190,16 +233,17 @@ struct RichNoteText: View {
             .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && !seenTopics.contains($0) }
         if !missingTags.isEmpty {
-            if !result.characters.isEmpty {
-                result.append(AttributedString("\n"))
+            if !segments.isEmpty || !buffer.characters.isEmpty {
+                buffer.append(AttributedString("\n"))
             }
             for (offset, name) in missingTags.enumerated() {
-                if offset > 0 { result.append(AttributedString(" ")) }
-                result.append(makeLink("#\(name)", link: .topic(name)))
+                if offset > 0 { buffer.append(AttributedString(" ")) }
+                buffer.append(makeLink("#\(name)", link: .topic(name)))
             }
         }
 
-        return result
+        flushBuffer()
+        return segments
     }
 
     private static func makeLink(_ label: String, link: NoteLink) -> AttributedString {

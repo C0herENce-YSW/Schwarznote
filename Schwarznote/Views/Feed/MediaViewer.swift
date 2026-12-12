@@ -114,9 +114,10 @@ struct MediaViewer: View {
                     Image(systemName: "chevron.left")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())
-                        .liquidGlass(Circle(), interactive: true, clear: true)
+                        .liquidGlass(Circle(), tint: Color.black.opacity(0.45), interactive: true)
                 }
                 .buttonStyle(.plain)
                 .padding(.leading, 14)
@@ -129,15 +130,16 @@ struct MediaViewer: View {
                     Image(systemName: "chevron.right")
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.white)
+                        .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                         .frame(width: 38, height: 38)
                         .contentShape(Circle())
-                        .liquidGlass(Circle(), interactive: true, clear: true)
+                        .liquidGlass(Circle(), tint: Color.black.opacity(0.45), interactive: true)
                 }
                 .buttonStyle(.plain)
                 .padding(.trailing, 14)
             }
         }
-        .opacity(isHoveringStage ? 1 : 0.45)
+        .opacity(isHoveringStage ? 1 : 0.65)
         .animation(.easeOut(duration: 0.15), value: isHoveringStage)
     }
 
@@ -150,7 +152,7 @@ struct MediaViewer: View {
                 } label: {
                     ZStack {
                         Text("\(index + 1) / \(media.count)")
-                            .font(.caption.monospacedDigit())
+                            .font(.caption.monospacedDigit().weight(.medium))
                             .opacity(isHoveringIndicator ? 0 : 1)
 
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -159,11 +161,12 @@ struct MediaViewer: View {
                             .scaleEffect(isHoveringIndicator ? 1 : 0.75)
                     }
                     .foregroundStyle(.white)
+                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
-                    .frame(minWidth: 48)
+                    .frame(minWidth: 50)
                     .contentShape(Capsule())
-                    .liquidGlass(Capsule(), interactive: true, clear: true)
+                    .liquidGlass(Capsule(), tint: Color.black.opacity(0.48), interactive: true)
                     .animation(.snappy(duration: 0.18), value: isHoveringIndicator)
                 }
                 .buttonStyle(.plain)
@@ -177,9 +180,10 @@ struct MediaViewer: View {
                     } label: {
                         Image(systemName: "livephoto.play")
                             .foregroundStyle(.white)
+                            .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                             .padding(7)
                             .contentShape(Circle())
-                            .liquidGlass(Circle(), interactive: true, clear: true)
+                            .liquidGlass(Circle(), tint: Color.black.opacity(0.48), interactive: true)
                     }
                     .buttonStyle(.plain)
                     .help("重播实况")
@@ -228,9 +232,10 @@ struct MediaViewer: View {
             Label("LIVE", systemImage: "livephoto")
                 .font(.caption2.bold())
                 .foregroundStyle(.white)
+                .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
-                .liquidGlass(Capsule(), clear: true)
+                .liquidGlass(Capsule(), tint: Color.black.opacity(0.48))
                 .padding(14)
         }
     }

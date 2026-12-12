@@ -38,7 +38,7 @@ struct NoteCard: View {
                         }
 
                     Text(note.title.isEmpty ? "无标题" : note.title)
-                        .font(.callout.weight(.medium))
+                        .appFont(.callout)
                         .foregroundStyle(note.title.isEmpty ? .secondary : .primary)
                         .lineLimit(2, reservesSpace: true)
                         .multilineTextAlignment(.leading)
@@ -57,7 +57,7 @@ struct NoteCard: View {
                     HStack(spacing: 6) {
                         AvatarView(author: note.author, size: 20)
                         Text(note.author.nickname)
-                            .font(.caption)
+                            .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }

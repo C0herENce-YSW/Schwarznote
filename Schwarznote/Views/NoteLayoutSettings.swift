@@ -507,43 +507,37 @@ private struct NoteLayoutPreviewCanvas: View {
 
                     Divider()
 
-                    HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        HStack(spacing: 4) {
+                            Text("说点什么…")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                            Spacer(minLength: 0)
+                            Image(systemName: "face.smiling")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity)
+                        .liquidGlass(Capsule())
+
                         Label("1.2万", systemImage: "heart.fill")
                             .foregroundStyle(Color.accentColor)
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 4)
                             .liquidGlass(Capsule(), tint: Color.accentColor.opacity(0.2))
 
                         Label("3420", systemImage: "star")
-                            .padding(.horizontal, 8)
+                            .padding(.horizontal, 7)
                             .padding(.vertical, 4)
                             .liquidGlass(Capsule())
 
-                        Label("分享", systemImage: "arrowshape.turn.up.right")
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .liquidGlass(Capsule())
-
-                        Spacer()
+                        Image(systemName: "arrowshape.turn.up.right")
+                            .padding(5)
+                            .liquidGlass(Circle())
                     }
                     .font(.caption2)
-
-                    HStack(spacing: 6) {
-                        Text("说点什么…")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .liquidGlass(Capsule())
-
-                        Text("发送")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .liquidGlass(Capsule(), tint: Color.accentColor)
-                    }
 
                     Divider()
 
