@@ -97,6 +97,7 @@ struct SecondaryPageFlag: Identifiable {
 /// - Keeps the underlying page visible with subtle parallax & scrim (no blank background flash)
 /// - Captures `item` directly in `if let item` so both push and pop slide smoothly without vanishing
 struct SecondaryPageContainer<Item: Identifiable, Root: View, Detail: View>: View {
+    @Environment(AppearanceSettings.self) private var appearance
     let item: Item?
     @ViewBuilder let root: () -> Root
     @ViewBuilder let detail: (Item) -> Detail
@@ -139,7 +140,7 @@ struct SecondaryPageContainer<Item: Identifiable, Root: View, Detail: View>: Vie
                 detail(item)
                     .id(item.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(nsColor: .windowBackgroundColor))
+                    .background(appearance.backgroundColor)
                     .shadow(color: .black.opacity(0.18), radius: 14, x: -3)
                     .transition(.move(edge: .trailing))
                     .zIndex(2)

@@ -20,21 +20,70 @@ struct PublishView: View {
     @State private var draftStore = DraftStore()
 
     var body: some View {
-        Group {
-            switch navigation.publishSection {
-            case .imageText:
-                NativeNoteComposer(kind: .imageText, draftStore: draftStore)
-                    .id("composer-image")
-            case .video:
-                NativeNoteComposer(kind: .video, draftStore: draftStore)
-                    .id("composer-video")
-            case .drafts:
-                DraftsListView(draftStore: draftStore)
-            case .manage:
-                MyNotesManageView()
+        VStack(spacing: 0) {
+            publishTitleBar
+            Divider()
+
+            Group {
+                switch navigation.publishSection {
+                case .imageText:
+                    NativeNoteComposer(kind: .imageText, draftStore: draftStore)
+                        .id("composer-image")
+                case .video:
+                    NativeNoteComposer(kind: .video, draftStore: draftStore)
+                        .id("composer-video")
+                case .drafts:
+                    DraftsListView(draftStore: draftStore)
+                case .manage:
+                    MyNotesManageView()
+                }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var publishTitleBar: some View {
+        let accent = Color(nsColor: .controlAccentColor)
+        return GlassContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                ForEach(PublishSection.allCases) { section in
+                    let isSelected = navigation.publishSection == section
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) {
+                            navigation.publishSection = section
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(section.rawValue)
+                                .font(.callout.weight(isSelected ? .semibold : .regular))
+                            if section == .drafts && !draftStore.drafts.isEmpty {
+                                Text("\(draftStore.drafts.count)")
+                                    .font(.caption2.monospacedDigit().bold())
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(
+                                        Capsule().fill(isSelected ? Color.white.opacity(0.25) : Color.primary.opacity(0.1))
+                                    )
+                            }
+                        }
+                        .foregroundStyle(isSelected ? .white : .primary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .contentShape(Capsule())
+                        .liquidGlass(
+                            Capsule(),
+                            tint: isSelected ? accent : nil,
+                            interactive: true
+                        )
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 }
 

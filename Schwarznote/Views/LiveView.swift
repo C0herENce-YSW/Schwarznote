@@ -92,7 +92,7 @@ struct LiveView: View {
                                     .liquidGlass(Circle(), interactive: true)
                             }
                             .buttonStyle(.plain)
-                            .help("刷新直播广场 (⌘R)")
+                            .help("刷新直播 (⌘R)")
                         }
                     }
                     .padding(22)
@@ -309,7 +309,7 @@ private struct LiveRoomDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .help("返回直播广场 (Esc)")
+                .help("返回直播 (Esc)")
 
                 AvatarView(author: displayHost, size: 32)
 

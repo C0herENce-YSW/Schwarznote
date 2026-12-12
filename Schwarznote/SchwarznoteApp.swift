@@ -26,6 +26,7 @@ struct SchwarznoteApp: App {
     @State private var shortcuts = ShortcutCenter()
     @State private var navigation = AppNavigation()
     @State private var layoutSettings = NoteLayoutSettings()
+    @State private var appearance = AppearanceSettings()
 
     var body: some Scene {
         WindowGroup("") {
@@ -35,6 +36,7 @@ struct SchwarznoteApp: App {
                 .environment(shortcuts)
                 .environment(navigation)
                 .environment(layoutSettings)
+                .environment(appearance)
                 .background(PressMonitor(center: shortcuts))
         }
         .windowStyle(.hiddenTitleBar)
@@ -43,7 +45,7 @@ struct SchwarznoteApp: App {
             CommandMenu("导航") {
                 Button("发现") { navigation.selection = .explore }
                     .keyboardShortcut("1", modifiers: .command)
-                Button("直播广场") { navigation.selection = .live }
+                Button("直播") { navigation.selection = .live }
                     .keyboardShortcut("2", modifiers: .command)
                 Button("发布") { navigation.selection = .publish }
                     .keyboardShortcut("3", modifiers: .command)

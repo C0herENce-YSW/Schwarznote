@@ -229,6 +229,7 @@ struct TopicSearchSheet: View {
     let query: TopicSearchQuery
 
     @Environment(AuthModel.self) private var auth
+    @Environment(AppearanceSettings.self) private var appearance
     @Environment(\.dismiss) private var dismiss
     @State private var model = SearchModel()
     @State private var selectedNote: Note?
@@ -299,7 +300,7 @@ struct TopicSearchSheet: View {
             )
         }
         .frame(minWidth: 900, idealWidth: 1040, minHeight: 620, idealHeight: 720)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(appearance.backgroundColor)
         .task(id: "\(query.id)-\(model.sort.rawValue)-\(model.noteType.rawValue)") {
             model.scope = query.scope
             await model.search(query.keyword, client: auth.client)

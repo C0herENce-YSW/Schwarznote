@@ -11,6 +11,7 @@ import SwiftUI
 struct ChatView: View {
     let chat: Chat
     @Environment(AuthModel.self) private var auth
+    @Environment(AppearanceSettings.self) private var appearance
     @State private var model: ChatModel?
     @State private var viewing: ChatMessage?
 
@@ -25,7 +26,7 @@ struct ChatView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(appearance.backgroundColor)
         .task {
             let model = ChatModel(chat: chat, client: auth.client)
             self.model = model

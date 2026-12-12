@@ -5,23 +5,88 @@
 
 import SwiftUI
 
-/// Native macOS Settings page: note layout customization and keyboard shortcuts.
+/// Native macOS Settings page: global background tone, note layout customization, and keyboard shortcuts.
 struct SettingsView: View {
     @Environment(ShortcutCenter.self) private var shortcuts
     @Environment(NoteLayoutSettings.self) private var layout
+    @Environment(AppearanceSettings.self) private var appearance
     @State private var showingNoteLayout = false
 
     var body: some View {
+        @Bindable var appearance = appearance
+
         SecondaryPageContainer(isShowingDetail: showingNoteLayout) {
             Form {
                 Section("外观与排版") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("全局背景色调")
+                                Text("当前：\(appearance.preset.title)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            ColorPicker("自定义", selection: $appearance.customColor, supportsOpacity: false)
+                                .labelsHidden()
+                                .help("自定义背景颜色")
+                        }
+
+                        GlassContainer(spacing: 10) {
+                            HStack(spacing: 10) {
+                                ForEach(AppBackgroundPreset.selectablePresets) { preset in
+                                    let isSelected = appearance.preset == preset
+                                    Button {
+                                        withAnimation(.snappy(duration: 0.22)) {
+                                            appearance.preset = preset
+                                        }
+                                    } label: {
+                                        VStack(spacing: 6) {
+                                            ZStack {
+                                                Circle()
+                                                    .fill(preset.swatchColor)
+                                                    .frame(width: 34, height: 34)
+                                                    .overlay(
+                                                        Circle()
+                                                            .strokeBorder(
+                                                                isSelected ? Color(nsColor: .controlAccentColor) : Color.primary.opacity(0.18),
+                                                                lineWidth: isSelected ? 2.5 : 1
+                                                            )
+                                                    )
+                                                if isSelected {
+                                                    Image(systemName: "checkmark")
+                                                        .font(.caption.bold())
+                                                        .foregroundStyle(Color(nsColor: .controlAccentColor))
+                                                }
+                                            }
+                                            Text(preset.title)
+                                                .font(.caption2)
+                                                .foregroundStyle(isSelected ? .primary : .secondary)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 6)
+                                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                        .liquidGlass(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous),
+                                            tint: isSelected ? Color(nsColor: .controlAccentColor).opacity(0.14) : nil,
+                                            interactive: true
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.vertical, 4)
+
                     Button {
                         showingNoteLayout = true
                     } label: {
                         HStack(spacing: 12) {
                             Image(systemName: layout.mode.systemImage)
                                 .font(.title3)
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(Color(nsColor: .controlAccentColor))
                                 .frame(width: 28)
 
                             VStack(alignment: .leading, spacing: 2) {
@@ -66,6 +131,7 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } detail: {

@@ -356,6 +356,7 @@ struct NoteLayoutSettingsView: View {
 /// Interactive mock of NoteDetailView inside Settings -> 笔记页排版.
 private struct NoteLayoutPreviewCanvas: View {
     @Environment(NoteLayoutSettings.self) private var layout
+    @Environment(AppearanceSettings.self) private var appearance
     private let spaceName = "NoteLayoutPreviewSpace"
 
     var body: some View {
@@ -558,7 +559,7 @@ private struct NoteLayoutPreviewCanvas: View {
                 .padding(14)
             }
         }
-        .background(Color(nsColor: .windowBackgroundColor).opacity(0.85))
+        .background(appearance.backgroundColor)
     }
 
     private func mockCommentRow(author: String, text: String) -> some View {

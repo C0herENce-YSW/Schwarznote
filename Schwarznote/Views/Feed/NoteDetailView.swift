@@ -12,6 +12,7 @@ struct NoteDetailView: View {
     @Environment(AuthModel.self) private var auth
     @Environment(ShortcutCenter.self) private var shortcuts
     @Environment(NoteLayoutSettings.self) private var layout
+    @Environment(AppearanceSettings.self) private var appearance
     @Environment(\.dismiss) private var dismiss
     @State private var model: NoteDetailModel
     @State private var draft = ""
@@ -210,7 +211,7 @@ struct NoteDetailView: View {
             }
             .animation(.easeOut(duration: 0.16), value: showingSharePopover)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(appearance.backgroundColor)
     }
 
     // MARK: - Top bar

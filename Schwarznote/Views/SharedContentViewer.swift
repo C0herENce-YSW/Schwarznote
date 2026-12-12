@@ -14,6 +14,7 @@ struct SharedContentViewer: View {
 
     @Environment(AuthModel.self) private var auth
     @Environment(ShortcutCenter.self) private var shortcuts
+    @Environment(AppearanceSettings.self) private var appearance
     @Environment(\.dismiss) private var dismiss
     @State private var currentID: String
     @State private var forward = true
@@ -279,7 +280,7 @@ struct SharedContentViewer: View {
             .padding(20)
             .frame(width: 400, alignment: .leading)
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(appearance.backgroundColor)
         }
     }
 
@@ -376,7 +377,7 @@ struct SharedContentViewer: View {
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(appearance.backgroundColor)
         }
     }
 

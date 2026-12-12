@@ -16,7 +16,7 @@ struct MainView: View {
         var title: String {
             switch self {
             case .explore: "发现"
-            case .live: "直播广场"
+            case .live: "直播"
             case .publish: "发布"
             case .search: "搜索"
             case .messages: "消息"
@@ -36,33 +36,31 @@ struct MainView: View {
             case .me: "person.crop.circle"
             }
         }
-
-        static let plainTabs: [TabID] = [.search, .messages, .settings]
     }
 
     private enum SidebarItem: Hashable {
         case exploreChannel(Channel)
         case liveCategory(LiveCategory)
-        case publishSection(PublishSection)
         case tab(TabID)
     }
 
     @Environment(AuthModel.self) private var auth
     @Environment(AppNavigation.self) private var navigation
+    @Environment(AppearanceSettings.self) private var appearance
     /// Pages are created on first visit and then kept, so each keeps its scroll position and state.
     @State private var visited: Set<TabID> = []
     @State private var exploreExpanded = false
     @State private var liveExpanded = false
-    @State private var publishExpanded = false
 
     var body: some View {
         @Bindable var navigation = navigation
 
         NavigationSplitView {
             sidebar(selection: $navigation.selection)
-                .navigationSplitViewColumnWidth(min: 185, ideal: 210, max: 250)
+                .navigationSplitViewColumnWidth(min: 190, ideal: 216, max: 260)
         } detail: {
             pages
+                .background(appearance.backgroundColor.ignoresSafeArea())
                 .hideWindowTitle()
         }
         .hideWindowTitle()
@@ -86,9 +84,8 @@ struct MainView: View {
                 switch selection.wrappedValue {
                 case .explore: .exploreChannel(navigation.exploreChannel)
                 case .live: .liveCategory(navigation.liveCategory)
-                case .publish: .publishSection(navigation.publishSection)
-                case .me: nil
-                case let other: .tab(other)
+                case .messages: .tab(.messages)
+                case .publish, .search, .settings, .me: nil
                 }
             },
             set: { item in
@@ -100,9 +97,6 @@ struct MainView: View {
                 case .liveCategory(let category):
                     navigation.liveCategory = category
                     selection.wrappedValue = .live
-                case .publishSection(let section):
-                    navigation.publishSection = section
-                    selection.wrappedValue = .publish
                 case .tab(let tab):
                     selection.wrappedValue = tab
                 }
@@ -111,69 +105,78 @@ struct MainView: View {
 
         return VStack(spacing: 0) {
             List(selection: listSelection) {
-                // 1. 发现（默认折叠，点击右侧三角展开）
+                // 一级：发现（默认折叠，点右侧小三角展开）
                 collapsibleGroupHeader(
                     tab: .explore,
                     isExpanded: $exploreExpanded,
-                    isSelected: selection.wrappedValue == .explore
+                    isSelected: selection.wrappedValue == .explore || selection.wrappedValue == .live
                 ) {
                     selection.wrappedValue = .explore
                 }
 
                 if exploreExpanded {
+                    // 二级：发现频道（纯文字、12pt、与「发现」文字左边缘对齐）
                     ForEach(Channel.allCases) { channel in
                         let isSelected = selection.wrappedValue == .explore && navigation.exploreChannel == channel
                         sidebarSubItem(channel.rawValue, isSelected: isSelected)
                             .tag(SidebarItem.exploreChannel(channel))
                     }
-                }
 
-                // 2. 直播广场（默认折叠，点击右侧三角展开）
-                collapsibleGroupHeader(
-                    tab: .live,
-                    isExpanded: $liveExpanded,
-                    isSelected: selection.wrappedValue == .live
-                ) {
-                    selection.wrappedValue = .live
-                }
+                    // 二级：直播（带小三角，点击展开三级直播分类）
+                    HStack(spacing: 4) {
+                        Button {
+                            selection.wrappedValue = .live
+                        } label: {
+                            let isLiveActive = selection.wrappedValue == .live
+                            Text(TabID.live.title)
+                                .font(.system(size: 12, weight: isLiveActive ? .medium : .regular))
+                                .foregroundStyle(isLiveActive ? .primary : .secondary)
+                                .padding(.leading, 26)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
 
-                if liveExpanded {
-                    ForEach(navigation.liveCategories) { category in
-                        let isSelected = selection.wrappedValue == .live && navigation.liveCategory == category
-                        sidebarSubItem(category.name, isSelected: isSelected)
-                            .tag(SidebarItem.liveCategory(category))
+                        Button {
+                            withAnimation(.snappy(duration: 0.22)) {
+                                liveExpanded.toggle()
+                            }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(liveExpanded ? 90 : 0))
+                                .frame(width: 20, height: 20)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(liveExpanded ? "收起直播分类" : "展开直播分类")
+                    }
+
+                    if liveExpanded {
+                        // 三级：直播分类（纯文字、更小缩进与字号）
+                        ForEach(navigation.liveCategories) { category in
+                            let isSelected = selection.wrappedValue == .live && navigation.liveCategory == category
+                            sidebarThirdItem(category.name, isSelected: isSelected)
+                                .tag(SidebarItem.liveCategory(category))
+                        }
                     }
                 }
 
-                // 3. 发布（默认折叠，点击右侧三角展开）
-                collapsibleGroupHeader(
-                    tab: .publish,
-                    isExpanded: $publishExpanded,
-                    isSelected: selection.wrappedValue == .publish
-                ) {
-                    selection.wrappedValue = .publish
-                }
-
-                if publishExpanded {
-                    ForEach(PublishSection.allCases) { section in
-                        let isSelected = selection.wrappedValue == .publish && navigation.publishSection == section
-                        sidebarSubItem(section.rawValue, isSelected: isSelected)
-                            .tag(SidebarItem.publishSection(section))
-                    }
-                }
-
-                // 4. 其余一级菜单（与上方一级菜单像素级对齐）
-                ForEach(TabID.plainTabs) { tab in
-                    sidebarPrimaryLabel(tab: tab, isSelected: selection.wrappedValue == tab)
-                        .padding(.vertical, 2)
-                        .tag(SidebarItem.tab(tab))
-                }
+                // 一级：消息
+                sidebarPrimaryLabel(tab: .messages, isSelected: selection.wrappedValue == .messages)
+                    .padding(.vertical, 2)
+                    .tag(SidebarItem.tab(.messages))
             }
             .listStyle(.sidebar)
 
             Divider()
 
-            accountFooter(selection: selection)
+            // 底部快捷行：左侧系统主题色「发布」，右侧「搜索」
+            bottomActionRow(selection: selection)
+
+            // 底部账号行：左侧账号控件，右侧「设置」按钮
+            bottomAccountAndSettingsRow(selection: selection)
         }
         .hideWindowTitle()
     }
@@ -182,7 +185,7 @@ struct MainView: View {
         HStack(spacing: 8) {
             Image(systemName: tab.systemImage)
                 .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(isSelected ? Color.accentColor : .primary)
+                .foregroundStyle(isSelected ? Color(nsColor: .controlAccentColor) : .primary)
                 .frame(width: 18, alignment: .center)
             Text(tab.title)
                 .font(.system(size: 14, weight: .medium))
@@ -222,8 +225,7 @@ struct MainView: View {
         .padding(.vertical, 2)
     }
 
-    /// Secondary sidebar item: text only, smaller font, aligned pixel-for-pixel with the
-    /// left edge of the level-1 title text (18pt icon + 8pt spacing = 26pt).
+    /// Level-2 sidebar item: text only, smaller font, aligned with the level-1 title text (26pt).
     private func sidebarSubItem(_ title: String, isSelected: Bool) -> some View {
         Text(title)
             .font(.system(size: 12, weight: isSelected ? .medium : .regular))
@@ -232,34 +234,130 @@ struct MainView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func accountFooter(selection: Binding<TabID>) -> some View {
-        let isSelected = selection.wrappedValue == .me
-        return Button {
-            selection.wrappedValue = .me
-        } label: {
-            HStack(spacing: 10) {
-                accountAvatar
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(accountTitle)
-                        .font(.callout.weight(.medium))
-                        .lineLimit(1)
-                    Text(auth.isLoggedIn ? "小红书账号" : "点击登录小红书")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+    /// Level-3 sidebar item (live categories under 发现 → 直播): text only, deeper indent.
+    private func sidebarThirdItem(_ title: String, isSelected: Bool) -> some View {
+        Text(title)
+            .font(.system(size: 11.5, weight: isSelected ? .medium : .regular))
+            .foregroundStyle(isSelected ? .primary : .secondary)
+            .padding(.leading, 40)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Directly above the account card: left half is system-accent colored 发布, right half is 搜索.
+    private func bottomActionRow(selection: Binding<TabID>) -> some View {
+        let accent = Color(nsColor: .controlAccentColor)
+        let isPublishSelected = selection.wrappedValue == .publish
+        let isSearchSelected = selection.wrappedValue == .search
+
+        return GlassContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    selection.wrappedValue = .publish
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.and.pencil")
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("发布")
+                            .font(.callout.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .liquidGlass(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous),
+                        tint: accent,
+                        interactive: true
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(Color.white.opacity(isPublishSelected ? 0.45 : 0), lineWidth: 1.2)
+                    )
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(.plain)
+                .help("发布笔记 (⌘3)")
+
+                Button {
+                    selection.wrappedValue = .search
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 13, weight: .medium))
+                        Text("搜索")
+                            .font(.callout.weight(isSearchSelected ? .semibold : .medium))
+                    }
+                    .foregroundStyle(isSearchSelected ? accent : .primary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .liquidGlass(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous),
+                        tint: isSearchSelected ? accent.opacity(0.22) : nil,
+                        interactive: true
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("搜索 (⌘4)")
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .liquidGlass(
-                RoundedRectangle(cornerRadius: 12, style: .continuous),
-                tint: isSelected ? Color.accentColor.opacity(0.28) : nil,
-                interactive: true
-            )
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+    }
+
+    /// Bottom row: account control on the left, settings button on its right.
+    private func bottomAccountAndSettingsRow(selection: Binding<TabID>) -> some View {
+        let accent = Color(nsColor: .controlAccentColor)
+        let isMeSelected = selection.wrappedValue == .me
+        let isSettingsSelected = selection.wrappedValue == .settings
+
+        return GlassContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    selection.wrappedValue = .me
+                } label: {
+                    HStack(spacing: 9) {
+                        accountAvatar
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(accountTitle)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(1)
+                            Text(auth.isLoggedIn ? "小红书账号" : "点击登录")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .liquidGlass(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous),
+                        tint: isMeSelected ? accent.opacity(0.24) : nil,
+                        interactive: true
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    selection.wrappedValue = .settings
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(isSettingsSelected ? accent : .primary)
+                        .frame(width: 40, height: 46)
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .liquidGlass(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous),
+                            tint: isSettingsSelected ? accent.opacity(0.24) : nil,
+                            interactive: true
+                        )
+                }
+                .buttonStyle(.plain)
+                .help("设置 (⌘,)")
+            }
+        }
         .padding(10)
     }
 

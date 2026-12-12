@@ -10,6 +10,7 @@ import SwiftUI
 /// on top, their notes in an adaptive grid below.
 struct UserProfileView: View {
     @Environment(AuthModel.self) private var auth
+    @Environment(AppearanceSettings.self) private var appearance
     @Environment(\.dismiss) private var dismiss
     let model: UserProfileModel
     @State private var selectedNote: Note?
@@ -102,7 +103,7 @@ struct UserProfileView: View {
             )
         }
         .frame(minWidth: 880, idealWidth: 1020, minHeight: 620, idealHeight: 720)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(appearance.backgroundColor)
         .task { await model.load(client: auth.client) }
         .alert("操作失败", isPresented: Binding(
             get: { model.actionError != nil },
