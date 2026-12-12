@@ -3,16 +3,13 @@
 //  Schwarznote
 //
 
+import AppKit
+import AVFoundation
 import AVKit
 import SwiftUI
 
-/// Left side of a note. Multiple pages get a thumbnail strip.
-///
-/// On its own, the strip holds the focus: moving along it switches the big view (live photos play
-/// once as you land on them), and selecting a thumbnail opens that picture full screen, or the
-/// video player for a video. With an `index` binding, the parent changes pages instead (the note
-/// page does it with left and right swipes), nothing here takes focus, and setting
-/// `fullScreenRequest` opens the current page.
+/// Left side of a note: inline video player for video notes, or image / live photo stage
+/// with prev/next arrows, clickable thumbnail strip, and click-to-zoom lightbox.
 struct MediaViewer: View {
     let media: [MediaItem]
     private let controlledIndex: Binding<Int>?
@@ -22,7 +19,8 @@ struct MediaViewer: View {
     @State private var playingLive = false
     @State private var fullScreenVideo: PlayableVideo?
     @State private var fullScreenPhoto: PhotoPage?
-    @FocusState private var focusedThumbnail: Int?
+    @State private var isHoveringStage = false
+    @State private var isHoveringIndicator = false
 
     init(media: [MediaItem]) {
         self.media = media
@@ -32,11 +30,9 @@ struct MediaViewer: View {
 
     init(media: [MediaItem], index: Binding<Int>, fullScreenRequest: Binding<Bool>) {
         self.media = media
-        controlledIndex = index
+        self.controlledIndex = index
         self.fullScreenRequest = fullScreenRequest
     }
-
-    private var isControlled: Bool { controlledIndex != nil }
 
     private var index: Int {
         get { controlledIndex?.wrappedValue ?? ownIndex }
@@ -46,57 +42,37 @@ struct MediaViewer: View {
     }
 
     private var current: MediaItem? {
-        media.isEmpty ? nil : media[min(index, media.count - 1)]
+        media.isEmpty ? nil : media[min(max(index, 0), media.count - 1)]
     }
 
     var body: some View {
-        VStack(spacing: 30) {
+        VStack(spacing: 12) {
             stage
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if media.count > 1 {
-                if isControlled {
-                    pageStrip
-                } else {
-                    thumbnails
-                }
-            } else if !isControlled, let current {
-                Button {
-                    activate(current)
-                } label: {
-                    switch current.kind {
-                    case .image: Label("全屏查看", systemImage: "arrow.up.left.and.arrow.down.right")
-                    case .livePhoto: Label("全屏播放实况", systemImage: "livephoto")
-                    case .video: Label("播放视频", systemImage: "play.fill")
-                    }
-                }
+                thumbnailStrip
             }
         }
-        .padding(.vertical, 40)
-        .background(.black)
-        .onChange(of: focusedThumbnail) { _, focused in
-            guard let focused else { return }
-            index = focused
-            // Live photos play their motion once when you land on them, like hovering on the web.
-            playingLive = media[focused].kind == .livePhoto
-        }
+        .padding(.vertical, 16)
+        .background(Color(white: 0.08))
         .onChange(of: media) {
             index = 0
             playingLive = media.first?.kind == .livePhoto
         }
-        .onChange(of: index) { _, index in
-            guard isControlled, media.indices.contains(index) else { return }
-            playingLive = media[index].kind == .livePhoto
+        .onChange(of: index) { _, newIndex in
+            guard media.indices.contains(newIndex) else { return }
+            playingLive = media[newIndex].kind == .livePhoto
         }
         .onChange(of: fullScreenRequest?.wrappedValue ?? false) { _, requested in
             guard requested, let current else { return }
             fullScreenRequest?.wrappedValue = false
             activate(current)
         }
-        .fullScreenCover(item: $fullScreenVideo) { video in
+        .sheet(item: $fullScreenVideo) { video in
             VideoPlayerScreen(url: video.url)
         }
-        .fullScreenCover(item: $fullScreenPhoto) { page in
+        .sheet(item: $fullScreenPhoto) { page in
             PhotoViewerScreen(media: media, startAt: page.index)
         }
     }
@@ -104,82 +80,145 @@ struct MediaViewer: View {
     @ViewBuilder
     private var stage: some View {
         if let current {
-            ZStack {
-                RemoteImage(url: current.imageURL, contentMode: .fit)
-                if current.kind == .livePhoto, playingLive, let url = current.videoURL {
-                    PlayOnceVideoView(url: url) { playingLive = false }
-                        .aspectRatio(current.aspectRatio, contentMode: .fit)
+            if current.kind == .video, !current.allVideoURLs.isEmpty {
+                InlineVideoPlayerView(urls: current.allVideoURLs)
+                    .id(current.allVideoURLs)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ZStack {
+                    RemoteImage(url: current.imageURL, contentMode: .fit)
+                    if current.kind == .livePhoto, playingLive, let url = current.videoURL {
+                        PlayOnceVideoView(url: url) { playingLive = false }
+                            .aspectRatio(current.aspectRatio, contentMode: .fit)
+                    }
                 }
-            }
-            .overlay(alignment: .topLeading) { badge(for: current) }
-            .overlay {
-                if current.kind == .video {
-                    Image(systemName: "play.circle.fill")
-                        .font(.system(size: 120))
-                        .foregroundStyle(.white, .black.opacity(0.4))
+                .contentShape(Rectangle())
+                .overlay(alignment: .topLeading) { badge(for: current) }
+                .overlay(alignment: .topTrailing) { stageIndicator(for: current) }
+                .overlay {
+                    if media.count > 1 {
+                        navigationArrows
+                    }
                 }
+                .onHover { isHoveringStage = $0 }
             }
         }
     }
 
-    private var thumbnails: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 24) {
-                ForEach(media) { item in
+    private var navigationArrows: some View {
+        HStack {
+            if index > 0 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { index -= 1 }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                        .liquidGlass(Circle(), interactive: true, clear: true)
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 14)
+            }
+            Spacer()
+            if index < media.count - 1 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { index += 1 }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.title3.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .contentShape(Circle())
+                        .liquidGlass(Circle(), interactive: true, clear: true)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 14)
+            }
+        }
+        .opacity(isHoveringStage ? 1 : 0.45)
+        .animation(.easeOut(duration: 0.15), value: isHoveringStage)
+    }
+
+    @ViewBuilder
+    private func stageIndicator(for item: MediaItem) -> some View {
+        GlassContainer(spacing: 8) {
+            HStack(spacing: 8) {
+                Button {
+                    activate(item)
+                } label: {
+                    ZStack {
+                        Text("\(index + 1) / \(media.count)")
+                            .font(.caption.monospacedDigit())
+                            .opacity(isHoveringIndicator ? 0 : 1)
+
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption.weight(.semibold))
+                            .opacity(isHoveringIndicator ? 1 : 0)
+                            .scaleEffect(isHoveringIndicator ? 1 : 0.75)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .frame(minWidth: 48)
+                    .contentShape(Capsule())
+                    .liquidGlass(Capsule(), interactive: true, clear: true)
+                    .animation(.snappy(duration: 0.18), value: isHoveringIndicator)
+                }
+                .buttonStyle(.plain)
+                .onHover { isHoveringIndicator = $0 }
+                .help("放大查看图片")
+
+                if item.kind == .livePhoto {
                     Button {
-                        activate(item)
+                        playingLive = false
+                        DispatchQueue.main.async { playingLive = true }
                     } label: {
-                        RemoteImage(url: item.imageURL, contentMode: .fill)
-                            .frame(width: 120, height: 160)
-                            .overlay(alignment: .topLeading) { badge(for: item).scaleEffect(0.7, anchor: .topLeading) }
+                        Image(systemName: "livephoto.play")
+                            .foregroundStyle(.white)
+                            .padding(7)
+                            .contentShape(Circle())
+                            .liquidGlass(Circle(), interactive: true, clear: true)
                     }
-                    .buttonStyle(.card)
-                    .focused($focusedThumbnail, equals: item.id)
+                    .buttonStyle(.plain)
+                    .help("重播实况")
                 }
             }
-            .padding(.horizontal, 40)
-            .padding(.vertical, 20)
         }
-        .scrollClipDisabled()
+        .padding(14)
     }
 
-    /// Thumbnails that only show where you are; the current one is outlined and kept in view.
-    private var pageStrip: some View {
-        VStack(spacing: 16) {
-            ScrollViewReader { scroll in
-                ScrollView(.horizontal) {
-                    HStack(spacing: 24) {
-                        ForEach(media) { item in
-                            let isCurrent = item.id == current?.id
+    private var thumbnailStrip: some View {
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(Array(media.enumerated()), id: \.element.id) { offset, item in
+                        let isCurrent = offset == index
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) { index = offset }
+                        } label: {
                             RemoteImage(url: item.imageURL, contentMode: .fill)
-                                .frame(width: 120, height: 160)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                                .frame(width: 54, height: 72)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 12)
-                                        .strokeBorder(.white, lineWidth: isCurrent ? 5 : 0)
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .strokeBorder(isCurrent ? Color.white : Color.clear, lineWidth: 2.5)
                                 }
-                                .overlay(alignment: .topLeading) {
-                                    badge(for: item).scaleEffect(0.7, anchor: .topLeading)
-                                }
-                                .scaleEffect(isCurrent ? 1.08 : 1)
-                                .opacity(isCurrent ? 1 : 0.6)
-                                .id(item.id)
+                                .opacity(isCurrent ? 1 : 0.55)
                         }
+                        .buttonStyle(.plain)
+                        .id(item.id)
                     }
-                    .padding(.horizontal, 40)
-                    .padding(.vertical, 20)
                 }
-                .scrollClipDisabled()
-                .scrollDisabled(true)
-                .onChange(of: index) {
-                    withAnimation(.easeOut(duration: 0.2)) { scroll.scrollTo(current?.id, anchor: .center) }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 4)
+            }
+            .onChange(of: index) {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    scroll.scrollTo(current?.id, anchor: .center)
                 }
             }
-            .animation(.easeOut(duration: 0.15), value: index)
-
-            Text("\(index + 1) / \(media.count)  ·  在触控板上左右滑动切换")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -187,11 +226,12 @@ struct MediaViewer: View {
     private func badge(for item: MediaItem) -> some View {
         if item.kind == .livePhoto {
             Label("LIVE", systemImage: "livephoto")
-                .font(.caption.bold())
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(.black.opacity(0.5), in: Capsule())
-                .padding(20)
+                .font(.caption2.bold())
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .liquidGlass(Capsule(), clear: true)
+                .padding(14)
         }
     }
 
@@ -204,13 +244,117 @@ struct MediaViewer: View {
     }
 }
 
-/// Which picture to open full screen; drives `fullScreenCover(item:)`.
+/// Creates an AVPlayer configured with desktop Safari headers so Xiaohongshu CDN streams load cleanly.
+@MainActor
+func makeXHSAVPlayer(url: URL) -> AVPlayer {
+    let headers = [
+        "User-Agent": WebPage.userAgent,
+        "Referer": "https://www.xiaohongshu.com/",
+    ]
+    let asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+    return AVPlayer(playerItem: AVPlayerItem(asset: asset))
+}
+
+/// Inline macOS video player with native AVKit transport controls, automatic fallback URL switching,
+/// and seamless looping playback.
+private struct InlineVideoPlayerView: View {
+    let urls: [URL]
+    @State private var currentIndex = 0
+    @State private var player: AVPlayer?
+    @State private var endObserver: NSObjectProtocol?
+    @State private var statusObservation: NSKeyValueObservation?
+    @State private var loadError: String?
+
+    var body: some View {
+        ZStack {
+            VideoPlayer(player: player)
+
+            if let loadError {
+                VStack(spacing: 12) {
+                    Image(systemName: "video.slash")
+                        .font(.title)
+                        .foregroundStyle(.white.opacity(0.8))
+                    Text(loadError)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.8))
+                    Button("重试播放") {
+                        currentIndex = 0
+                        startPlayback(at: 0)
+                    }
+                    .liquidGlassButton(prominent: true)
+                    .controlSize(.small)
+                }
+                .padding(20)
+                .liquidGlass(RoundedRectangle(cornerRadius: 16, style: .continuous), clear: true)
+            }
+        }
+        .onAppear {
+            currentIndex = 0
+            startPlayback(at: 0)
+        }
+        .onDisappear {
+            tearDownPlayer()
+        }
+    }
+
+    private func startPlayback(at index: Int) {
+        tearDownPlayer()
+        guard urls.indices.contains(index) else {
+            loadError = "视频流暂时无法播放"
+            return
+        }
+        loadError = nil
+        let p = makeXHSAVPlayer(url: urls[index])
+        player = p
+
+        if let item = p.currentItem {
+            statusObservation = item.observe(\.status, options: [.new]) { item, _ in
+                if item.status == .failed {
+                    Task { @MainActor in
+                        let next = index + 1
+                        if urls.indices.contains(next) {
+                            currentIndex = next
+                            startPlayback(at: next)
+                        } else {
+                            loadError = item.error?.localizedDescription ?? "视频加载失败"
+                        }
+                    }
+                }
+            }
+
+            endObserver = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.didPlayToEndTimeNotification,
+                object: item,
+                queue: .main
+            ) { _ in
+                MainActor.assumeIsolated {
+                    p.seek(to: .zero)
+                    p.play()
+                }
+            }
+        }
+        p.play()
+    }
+
+    private func tearDownPlayer() {
+        statusObservation?.invalidate()
+        statusObservation = nil
+        if let endObserver {
+            NotificationCenter.default.removeObserver(endObserver)
+            self.endObserver = nil
+        }
+        player?.pause()
+        player = nil
+    }
+}
+
+/// Which picture to open full screen; drives `sheet(item:)`.
 struct PhotoPage: Identifiable {
     let index: Int
     var id: Int { index }
 }
 
-/// Wraps a URL so it can drive `fullScreenCover(item:)`.
+/// Wraps a URL so it can drive `sheet(item:)`.
 struct PlayableVideo: Identifiable {
     let url: URL
     var id: URL { url }
@@ -237,24 +381,36 @@ struct RemoteImage: View {
     }
 }
 
-/// Plays a video once without controls (the motion part of a live photo).
-struct PlayOnceVideoView: UIViewRepresentable {
+/// Plays a video once without controls (the motion part of a live photo), native on macOS.
+struct PlayOnceVideoView: NSViewRepresentable {
     let url: URL
     let onFinish: () -> Void
 
-    final class PlayerView: UIView {
-        override class var layerClass: AnyClass { AVPlayerLayer.self }
-        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-        var observer: NSObjectProtocol?
+    final class PlayerView: NSView {
+        let playerLayer = AVPlayerLayer()
+        nonisolated(unsafe) var observer: NSObjectProtocol?
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            wantsLayer = true
+            layer?.addSublayer(playerLayer)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func layout() {
+            super.layout()
+            playerLayer.frame = bounds
+        }
 
         deinit {
             if let observer { NotificationCenter.default.removeObserver(observer) }
         }
     }
 
-    func makeUIView(context: Context) -> PlayerView {
+    func makeNSView(context: Context) -> PlayerView {
         let view = PlayerView()
-        let player = AVPlayer(url: url)
+        let player = makeXHSAVPlayer(url: url)
         player.isMuted = true
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspect
@@ -268,32 +424,49 @@ struct PlayOnceVideoView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: PlayerView, context: Context) {}
+    func updateNSView(_ view: PlayerView, context: Context) {}
 
-    static func dismantleUIView(_ view: PlayerView, coordinator: ()) {
+    static func dismantleNSView(_ view: PlayerView, coordinator: ()) {
         view.playerLayer.player?.pause()
     }
 }
 
-/// Full-screen player with the system transport controls. Menu closes it.
+/// Modal video player with macOS AVKit controls and Escape to close.
 struct VideoPlayerScreen: View {
     let url: URL
     @Environment(ShortcutCenter.self) private var shortcuts
+    @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
 
     var body: some View {
-        VideoPlayer(player: player)
-            .ignoresSafeArea()
-            .onAppear {
-                // Play/Pause belongs to the player here, not to the 点赞 shortcut.
-                shortcuts.isPaused = true
-                let player = AVPlayer(url: url)
-                self.player = player
-                player.play()
+        ZStack(alignment: .topTrailing) {
+            VideoPlayer(player: player)
+                .frame(minWidth: 880, idealWidth: 1024, minHeight: 560, idealHeight: 640)
+
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Circle())
+                    .liquidGlass(Circle(), interactive: true, clear: true)
             }
-            .onDisappear {
-                shortcuts.isPaused = false
-                player?.pause()
-            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .padding(16)
+        }
+        .background(.black)
+        .onAppear {
+            shortcuts.isPaused = true
+            let player = makeXHSAVPlayer(url: url)
+            self.player = player
+            player.play()
+        }
+        .onDisappear {
+            shortcuts.isPaused = false
+            player?.pause()
+        }
     }
 }

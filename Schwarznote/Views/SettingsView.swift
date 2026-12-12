@@ -5,113 +5,147 @@
 
 import SwiftUI
 
-/// 设置. Sections sit in a chip bar; 快捷键 is the first (and so far only) one.
+/// Native macOS Settings page: note layout customization and keyboard shortcuts.
 struct SettingsView: View {
-    enum Section: String, CaseIterable, Hashable {
-        case shortcuts = "快捷键"
-    }
-
-    @State private var section = Section.shortcuts
-    @FocusState private var focusedSection: Section?
+    @Environment(ShortcutCenter.self) private var shortcuts
+    @Environment(NoteLayoutSettings.self) private var layout
+    @State private var showingNoteLayout = false
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 40) {
-                ChipBar(items: Section.allCases, title: \.rawValue, selection: $section, focus: $focusedSection)
-                switch section {
-                case .shortcuts: ShortcutSettings()
+        SecondaryPageContainer(isShowingDetail: showingNoteLayout) {
+            Form {
+                Section("外观与排版") {
+                    Button {
+                        showingNoteLayout = true
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: layout.mode.systemImage)
+                                .font(.title3)
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 28)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("笔记页排版")
+                                    .foregroundStyle(.primary)
+                                Text(layout.summaryText)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+
+                            Spacer()
+
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .padding(.vertical, 4)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Section {
+                    ForEach(ShortcutAction.allCases) { action in
+                        shortcutRow(for: action)
+                    }
+                } header: {
+                    HStack {
+                        Text("快捷键")
+                        Spacer()
+                        Button("恢复默认") {
+                            shortcuts.recording = nil
+                            shortcuts.resetToDefaults()
+                        }
+                        .buttonStyle(.link)
+                        .font(.callout)
+                    }
+                } footer: {
+                    Text("在笔记详情、分享查看器或列表页生效；在输入框打字时不会触发单键快捷键。方向键、回车、Esc 和 Tab 需配合修饰键使用。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 60)
-            .padding(.vertical, 40)
-        }
-    }
-}
-
-/// Select a row, then press the key you want for that action.
-struct ShortcutSettings: View {
-    @Environment(ShortcutCenter.self) private var shortcuts
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("在笔记详情页使用。选中一项后按下想要的按键即可修改；方向键、确认键和返回键用于导航，不能设为快捷键。")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.bottom, 10)
-
-            ForEach(ShortcutAction.allCases) { action in
-                row(for: action)
+            .formStyle(.grouped)
+            .frame(maxWidth: 720)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } detail: {
+            NoteLayoutSettingsView {
+                showingNoteLayout = false
             }
-
-            Button("恢复默认") {
-                shortcuts.recording = nil
-                shortcuts.resetToDefaults()
-            }
-            .padding(.top, 20)
         }
-        .frame(maxWidth: 1100, alignment: .leading)
-        .fullScreenCover(item: Binding(get: { shortcuts.recording }, set: { shortcuts.recording = $0 })) { action in
+        .sheet(item: Binding(get: { shortcuts.recording }, set: { shortcuts.recording = $0 })) { action in
             KeyRecordingPrompt(action: action) { shortcuts.recording = nil }
         }
     }
 
-    private func row(for action: ShortcutAction) -> some View {
-        HStack(spacing: 20) {
-            Button {
-                if action.isEditable { shortcuts.recording = action }
-            } label: {
-                HStack {
-                    Text(action.title)
-                    Spacer()
-                    Text(keyLabel(for: action))
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 12)
+    private func shortcutRow(for action: ShortcutAction) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(action.title)
+                Text(action.detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            .buttonStyle(RowStyle())
-            .frame(maxWidth: .infinity)
+            Spacer()
 
-            if action.isEditable, shortcuts.bindings[action] != nil {
-                Button("清除") { shortcuts.clear(action) }
+            if let key = shortcuts.bindings[action] {
+                Text(key.name)
+                    .font(.system(.callout, design: .rounded).weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .liquidGlass(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            } else {
+                Text("未设置")
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+            }
+
+            Button("录制") {
+                shortcuts.recording = action
+            }
+            .liquidGlassButton()
+            .controlSize(.small)
+
+            if shortcuts.bindings[action] != nil {
+                Button("清除") {
+                    shortcuts.clear(action)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .controlSize(.small)
             }
         }
-    }
-
-    private func keyLabel(for action: ShortcutAction) -> String {
-        if !action.isEditable { return "返回键（不可修改）" }
-        return shortcuts.bindings[action]?.name ?? "未设置"
+        .padding(.vertical, 2)
     }
 }
 
-/// Full-screen "press the new key" prompt. Closes by itself once a key is captured;
-/// 取消 or the back button closes it without changing anything.
+/// Modal prompt waiting for the user to press a new macOS shortcut key.
 struct KeyRecordingPrompt: View {
     let action: ShortcutAction
     let cancel: () -> Void
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
+        VStack(spacing: 18) {
+            Image(systemName: "keyboard")
+                .font(.system(size: 44))
+                .foregroundStyle(Color.accentColor)
 
-            VStack(spacing: 36) {
-                Image(systemName: "keyboard")
-                    .font(.system(size: 120))
-                Text("请按下新的按键")
-                    .font(.system(size: 76, weight: .bold))
-                Text("作为“\(action.title)”的快捷键")
-                    .font(.title2)
-                Text("方向键、确认键和返回键不能使用")
-                    .font(.callout)
-                    .opacity(0.6)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            Text("请按下新的快捷键")
+                .font(.title2.bold())
 
-            Button(action: cancel) {
-                Label("取消", systemImage: "chevron.left")
-            }
-            .padding(60)
+            Text("用于“\(action.title)”")
+                .font(.body)
+                .foregroundStyle(.secondary)
+
+            Text("支持单键或组合键（⌘ / ⌥ / ⌃ / ⇧），按 Esc 取消")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+
+            Button("取消", action: cancel)
+                .liquidGlassButton()
+                .padding(.top, 6)
         }
-        .onExitCommand(perform: cancel)
+        .padding(32)
+        .frame(width: 380)
     }
 }

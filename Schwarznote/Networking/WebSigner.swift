@@ -48,6 +48,13 @@ final class WebSigner: RequestSigner {
         return try await task.value.get()
     }
 
+    /// Discards the cached signing page so the next request picks up fresh cookies/session.
+    func reset() {
+        page?.close()
+        page = nil
+        pageRegion = nil
+    }
+
     /// Loads the site's page for `region` if it isn't up yet.
     func prepare(region: XHSRegion) async throws -> WebPage {
         if let page, pageRegion == region { return page }
@@ -60,10 +67,6 @@ final class WebSigner: RequestSigner {
         } catch {
             fresh.close()
             throw error
-        }
-        if let site = fresh.siteDomain, site != region.siteDomain {
-            fresh.close()
-            throw OtherSiteError(site: site)
         }
         page = fresh
         pageRegion = region
@@ -96,6 +99,11 @@ final class WebSigner: RequestSigner {
                 }
                 let signed = URLComponents(string: url)
                 let signedPath = signed.map { $0.percentEncodedPath + ($0.percentEncodedQuery.map { "?" + $0 } ?? "") }
+                let expectedPathOnly = URLComponents(string: path)?.percentEncodedPath ?? path
+                let returnedPathOnly = signed?.percentEncodedPath ?? ""
+                guard returnedPathOnly == expectedPathOnly || returnedPathOnly.hasSuffix(expectedPathOnly) else {
+                    throw WebPageError.script("signed URL mismatch: \(url)")
+                }
                 return Signature(
                     headers: headers.filter { !Self.skippedHeaders.contains($0.key.lowercased()) },
                     path: signedPath?.isEmpty == false ? signedPath! : path
@@ -118,8 +126,10 @@ final class WebSigner: RequestSigner {
     /// interceptors add, and aborts it before anything leaves.
     private static let captureScript = """
         const body = bodyJSON === null ? null : JSON.parse(bodyJSON);
+        const targetPath = new URL(path, location.origin).pathname;
 
         // Sends one request through `http`, records its URL and headers, and aborts it.
+        // Background page beacons (e.g. t2.rnote.com/api/v2/collect) are ignored and passed through.
         const capture = async (http) => {
           const proto = XMLHttpRequest.prototype;
           const original = { open: proto.open, setRequestHeader: proto.setRequestHeader, send: proto.send };
@@ -129,6 +139,7 @@ final class WebSigner: RequestSigner {
               const timer = setTimeout(() => reject(new Error("timed out waiting for the request")), 10000);
               proto.open = function (m, url) {
                 this.__signerURL = String(url);
+                this.__signerHeaders = {};
                 return original.open.apply(this, arguments);
               };
               proto.setRequestHeader = function (key, value) {
@@ -136,9 +147,15 @@ final class WebSigner: RequestSigner {
                 return original.setRequestHeader.apply(this, arguments);
               };
               proto.send = function () {
+                const url = this.__signerURL || "";
+                let pathname = "";
+                try { pathname = new URL(url, location.origin).pathname; } catch (e) {}
+                if (pathname !== targetPath && !url.includes(targetPath)) {
+                  return original.send.apply(this, arguments);
+                }
                 clearTimeout(timer);
                 restore();
-                resolve({ url: this.__signerURL, headers: this.__signerHeaders || {} });
+                resolve({ url, headers: this.__signerHeaders || {} });
                 this.abort();
               };
               const request = method === "GET" ? http.get(path) : http.post(path, body);
@@ -150,7 +167,11 @@ final class WebSigner: RequestSigner {
         };
         const signed = (result) => Object.keys(result.headers).some((k) => k.toLowerCase() === "x-s");
 
-        if (window.__signerHttp) return await capture(window.__signerHttp);
+        if (window.__signerHttp) {
+          const result = await capture(window.__signerHttp);
+          if (signed(result)) return result;
+          window.__signerHttp = null;
+        }
 
         // Find the site's own HTTP client: the one whose requests come out signed. Its export
         // name changes between builds (`LV` on rednote.com, another on xiaohongshu.com).

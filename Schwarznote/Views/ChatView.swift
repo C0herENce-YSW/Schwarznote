@@ -3,16 +3,16 @@
 //  Schwarznote
 //
 
+import AppKit
 import SwiftUI
 
-/// A 私信 conversation, read-only. Opens at the newest message; scrolling to the top loads
-/// earlier ones. The back button closes it.
+/// A 私信 conversation, read-only. Opens at the newest message; scrolling to the top (or clicking
+/// "加载更早的消息") loads earlier ones. Clicking shared images or note cards opens SharedContentViewer.
 struct ChatView: View {
     let chat: Chat
     @Environment(AuthModel.self) private var auth
     @State private var model: ChatModel?
     @State private var viewing: ChatMessage?
-    @FocusState private var focusedMessage: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -21,24 +21,22 @@ struct ChatView: View {
             if let model {
                 content(model)
             } else {
-                Spacer()
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        // Full-screen covers are transparent by default; don't let the list show through.
-        .background(Color(white: 0.08).ignoresSafeArea())
+        .background(Color(nsColor: .windowBackgroundColor))
         .task {
             let model = ChatModel(chat: chat, client: auth.client)
             self.model = model
             await model.loadLatest()
-            focusedMessage = model.messages.last?.id
             #if DEBUG
-            // Launch argument for testing without a remote, e.g. `-openShared 1`.
             let index = UserDefaults.standard.integer(forKey: "openShared")
             let shared = model.messages.filter(\.content.isShared)
             if index > 0, index <= shared.count { viewing = shared[index - 1] }
             #endif
         }
-        .fullScreenCover(item: $viewing) { message in
+        .sheet(item: $viewing) { message in
             if let model {
                 SharedContentViewer(model: model, startAt: message.id)
             }
@@ -46,17 +44,22 @@ struct ChatView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 24) {
-            AvatarView(author: chat.user, size: 72)
+        HStack(spacing: 12) {
+            AvatarView(author: chat.user, size: 36)
             Text(chat.user.nickname)
-                .font(.title3.bold())
+                .font(.headline)
+            if chat.isOfficial {
+                Image(systemName: "checkmark.seal.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
             Spacer()
-            Text("电视上暂时只能查看私信")
+            Text("当前仅支持查看私信")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
-        .padding(.horizontal, 80)
-        .padding(.vertical, 30)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 12)
     }
 
     @ViewBuilder
@@ -70,36 +73,43 @@ struct ChatView: View {
         } else if model.messages.isEmpty {
             ContentUnavailableView("还没有消息", systemImage: "bubble.left.and.bubble.right")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .focusable()
         } else {
             ScrollView {
-                LazyVStack(spacing: 20) {
+                LazyVStack(spacing: 12) {
                     if model.isLoading {
                         ProgressView()
+                            .padding(.vertical, 8)
                     } else if model.reachedStart {
                         Text("没有更早的消息了")
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .padding(.vertical, 6)
+                    } else {
+                        Button("加载更早的消息") {
+                            Task { await model.loadEarlier() }
+                        }
+                        .buttonStyle(.link)
+                        .font(.caption)
+                        .padding(.vertical, 6)
                     }
 
                     ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
                         if let time = message.time, showsTime(at: index, in: model.messages) {
                             Text(time, format: .dateTime.month().day().hour().minute())
-                                .font(.caption)
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
-                                .padding(.top, 12)
+                                .padding(.top, 8)
                         }
                         MessageBubble(message: message, isMine: model.isMine(message), author: chat.user) {
                             if message.content.isShared { viewing = message }
                         }
-                            .focused($focusedMessage, equals: message.id)
-                            .onAppear {
-                                if index == 0 { Task { await model.loadEarlier() } }
-                            }
+                        .onAppear {
+                            if index == 0 { Task { await model.loadEarlier() } }
+                        }
                     }
                 }
-                .padding(.horizontal, 80)
-                .padding(.vertical, 40)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 18)
             }
             .defaultScrollAnchor(.bottom)
         }
@@ -112,8 +122,8 @@ struct ChatView: View {
     }
 }
 
-/// One message, on the right for messages the signed-in user sent. Focusable so the remote
-/// can scroll through the conversation; selecting an image or card opens the shared-content viewer.
+/// One message, on the right for messages the signed-in user sent.
+/// Clicking an image or shared note card opens the shared-content viewer.
 struct MessageBubble: View {
     let message: ChatMessage
     let isMine: Bool
@@ -126,19 +136,27 @@ struct MessageBubble: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
-                .focusable()
+                .padding(.vertical, 4)
         } else {
-            HStack(alignment: .top, spacing: 20) {
+            HStack(alignment: .top, spacing: 10) {
                 if isMine {
-                    Spacer(minLength: 300)
+                    Spacer(minLength: 90)
                 } else {
-                    AvatarView(author: author, size: 56)
+                    AvatarView(author: author, size: 32)
                 }
-                Button(action: open) {
+
+                if message.content.isShared {
+                    Button(action: open) {
+                        bubbleContent
+                            .modifier(BubbleLook(isMine: isMine, interactive: true))
+                    }
+                    .buttonStyle(.plain)
+                } else {
                     bubbleContent
+                        .modifier(BubbleLook(isMine: isMine, interactive: false))
                 }
-                .buttonStyle(BubbleStyle(isMine: isMine))
-                if !isMine { Spacer(minLength: 300) }
+
+                if !isMine { Spacer(minLength: 90) }
             }
         }
     }
@@ -149,21 +167,28 @@ struct MessageBubble: View {
         case .text(let text):
             Text(text)
                 .multilineTextAlignment(.leading)
+                .textSelection(.enabled)
         case .image(let url):
             RemoteImage(url: url, contentMode: .fit)
-                .frame(maxWidth: 420, maxHeight: 420)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: 260, maxHeight: 260)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
         case .card(let card):
-            HStack(spacing: 20) {
+            HStack(spacing: 12) {
                 if let imageURL = card.imageURL {
                     RemoteImage(url: imageURL, contentMode: .fill)
-                        .frame(width: 120, height: 120)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .frame(width: 64, height: 64)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
-                Text(card.title.isEmpty ? "[卡片]" : card.title)
-                    .lineLimit(3)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(card.title.isEmpty ? "[卡片]" : card.title)
+                        .font(.callout.weight(.medium))
+                        .lineLimit(2)
+                    Text("点击查看分享内容")
+                        .font(.caption2)
+                        .opacity(0.75)
+                }
             }
-            .frame(maxWidth: 600, alignment: .leading)
+            .frame(maxWidth: 320, alignment: .leading)
         case .hint(let text), .unsupported(let text):
             Text(text)
                 .foregroundStyle(.secondary)
@@ -171,23 +196,24 @@ struct MessageBubble: View {
     }
 }
 
-/// Chat bubble: red for the signed-in user, grey for the other side, lifted when focused.
-struct BubbleStyle: ButtonStyle {
+private struct BubbleLook: ViewModifier {
     let isMine: Bool
-    @Environment(\.isFocused) private var isFocused
+    let interactive: Bool
+    @State private var isHovered = false
 
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.body)
+    func body(content: Content) -> some View {
+        content
+            .font(.callout)
             .foregroundStyle(isMine ? Color.white : Color.primary)
-            .padding(.horizontal, 26)
-            .padding(.vertical, 18)
-            .background(
-                RoundedRectangle(cornerRadius: 22)
-                    .fill(isMine ? Color.red.opacity(isFocused ? 1 : 0.8) : Color.white.opacity(isFocused ? 0.28 : 0.12))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .liquidGlass(
+                RoundedRectangle(cornerRadius: 16, style: .continuous),
+                tint: isMine ? Color.accentColor : nil,
+                interactive: interactive
             )
-            .scaleEffect(isFocused ? 1.04 : 1)
-            .shadow(radius: isFocused ? 12 : 0)
-            .animation(.easeOut(duration: 0.15), value: isFocused)
+            .scaleEffect(interactive && isHovered ? 1.015 : 1)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .onHover { if interactive { isHovered = $0 } }
     }
 }

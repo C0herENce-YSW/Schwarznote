@@ -175,6 +175,6 @@ nonisolated struct SharedNoteLink: Hashable, Sendable {
     }
 }
 
-private extension String {
+nonisolated private extension String {
     var nonEmpty: String? { isEmpty ? nil : self }
 }

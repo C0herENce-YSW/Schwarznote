@@ -31,7 +31,7 @@ enum XHSError: LocalizedError, Equatable {
         case .notLoggedIn:
             "登录已失效，请重新扫码"
         case .networkRejected:
-            "小红书拒绝了当前网络（错误 300012）。国内站只接受来自中国大陆网络的登录；身在海外时请切换到“rednote（海外）”。"
+            "小红书拒绝了当前网络请求（错误 300012），请检查网络环境或稍后重试。"
         case .verificationRequired:
             "小红书要求先完成安全验证（HTTP 461），应用无法代为完成。请稍后再试。"
         }
@@ -67,32 +67,7 @@ final class XHSClient {
         cookieStorage.cookies(for: region.apiBaseURL) ?? []
     }
 
-    // MARK: - Login
-
-    // The app's own QR login: these are the calls the web page makes, sent by the app itself.
-
-    func createQRCode() async throws -> QRCodeTicket {
-        try await post("/api/sns/web/v1/login/qrcode/create", body: ["qr_type": 1])
-    }
-
-    func qrCodeStatus(for ticket: QRCodeTicket) async throws -> QRCodeStatus {
-        let payload: QRCodeStatusPayload = try await post(
-            "/api/qrcode/userinfo",
-            body: ["qrId": ticket.qrId, "code": ticket.code]
-        )
-        return QRCodeStatus(code: payload.codeStatus ?? 0)
-    }
-
-    /// After the phone confirms (codeStatus 2), this call is expected to issue the
-    /// `web_session` cookie. Observed so far: the server can refuse with "登录异常".
-    func completeQRLogin(for ticket: QRCodeTicket) async throws {
-        let path = "/api/sns/web/v1/login/qrcode/status?qr_id=\(ticket.qrId)&code=\(ticket.code)"
-        do {
-            let _: IgnoredPayload = try await get(path)
-        } catch XHSError.emptyData {
-            // Success without a body is fine; the cookie is what matters.
-        }
-    }
+    // MARK: - Account
 
     func currentUser() async throws -> XHSUser {
         try await get("/api/sns/web/v2/user/me")
@@ -117,6 +92,35 @@ final class XHSClient {
             "unread_note_count": 0,
         ])
         return .init(items: payload.notes, cursor: payload.cursor, hasMore: true)
+    }
+
+    // MARK: - Live
+
+    func liveCategories() async throws -> [LiveCategory] {
+        let payload: LiveCategoriesPayload = try await get(
+            "/api/sns/red/live/web/feed/category",
+            baseURL: region.liveAPIBaseURL
+        )
+        return payload.categories.isEmpty ? [.recommend] : payload.categories
+    }
+
+    func liveFeed(category: String, cursor: String) async throws -> Pager<LiveRoom>.Page {
+        let extra = #"{"image_formats":["jpg","webp","avif"]}"#
+        let path = "/api/sns/red/live/web/feed/v1/squarefeed" + Self.query([
+            "category": category,
+            "cursorScore": cursor.isEmpty ? "0" : cursor,
+            "size": "27",
+            "extra_info": extra,
+        ])
+        let payload: LiveSquarePayload = try await get(path, baseURL: region.liveAPIBaseURL)
+        return .init(items: payload.rooms, cursor: payload.cursor, hasMore: payload.hasMore)
+    }
+
+    func liveRoomDetail(roomID: String) async throws -> LiveRoomDetail {
+        let path = "/api/sns/red/live/web/room/info" + Self.query([
+            "room_id": roomID,
+        ])
+        return try await get(path, baseURL: region.liveAPIBaseURL)
     }
 
     func notifications(_ kind: NotificationKind, cursor: String) async throws -> Pager<NotificationMessage>.Page {
@@ -311,24 +315,26 @@ final class XHSClient {
 
     // MARK: - Requests
 
-    private func get<T: Decodable & Sendable>(_ path: String) async throws -> T {
-        var request = makeRequest(path: path)
+    private func get<T: Decodable & Sendable>(_ path: String, baseURL: URL? = nil) async throws -> T {
+        let base = baseURL ?? region.apiBaseURL
+        var request = makeRequest(path: path, baseURL: base)
         request.httpMethod = "GET"
-        return try await send(request, path: path, body: nil)
+        return try await send(request, path: path, baseURL: base, body: nil)
     }
 
-    private func post<T: Decodable & Sendable>(_ path: String, body: [String: Any]) async throws -> T {
+    private func post<T: Decodable & Sendable>(_ path: String, body: [String: Any], baseURL: URL? = nil) async throws -> T {
+        let base = baseURL ?? region.apiBaseURL
         // Compact JSON with no spaces: the signature covers the exact body bytes.
         let data = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
-        var request = makeRequest(path: path)
+        var request = makeRequest(path: path, baseURL: base)
         request.httpMethod = "POST"
         request.httpBody = data
         request.setValue("application/json;charset=utf-8", forHTTPHeaderField: "Content-Type")
-        return try await send(request, path: path, body: data)
+        return try await send(request, path: path, baseURL: base, body: data)
     }
 
-    private func makeRequest(path: String) -> URLRequest {
-        var request = URLRequest(url: URL(string: path, relativeTo: region.apiBaseURL)!)
+    private func makeRequest(path: String, baseURL: URL) -> URLRequest {
+        var request = URLRequest(url: URL(string: path, relativeTo: baseURL)!)
         request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         request.setValue(region.webOrigin, forHTTPHeaderField: "Origin")
         request.setValue(region.webOrigin + "/", forHTTPHeaderField: "Referer")
@@ -350,14 +356,17 @@ final class XHSClient {
     }
     #endif
 
-    private func send<T: Decodable & Sendable>(_ request: URLRequest, path: String, body: Data?) async throws -> T {
+    private func send<T: Decodable & Sendable>(
+        _ request: URLRequest, path: String, baseURL: URL, body: Data?
+    ) async throws -> T {
         var request = request
-        let signature = try await signer.sign(region: region, path: path, body: body)
+        let signPath = baseURL == region.apiBaseURL ? path : (URL(string: path, relativeTo: baseURL)?.absoluteString ?? path)
+        let signature = try await signer.sign(region: region, path: signPath, body: body)
         for (key, value) in signature.headers {
             request.setValue(value, forHTTPHeaderField: key)
         }
         if signature.path != path {
-            request.url = URL(string: signature.path, relativeTo: region.apiBaseURL)
+            request.url = URL(string: signature.path, relativeTo: baseURL)
         }
 
         let (data, response) = try await session.data(for: request)

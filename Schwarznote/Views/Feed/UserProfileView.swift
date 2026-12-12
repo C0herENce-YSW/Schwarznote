@@ -3,59 +3,107 @@
 //  Schwarznote
 //
 
+import AppKit
 import SwiftUI
 
-/// Someone's profile, opened from a note: avatar, bio, counts and follow button on top,
-/// their notes in a grid below.
+/// Someone's profile, opened from a note or user search: avatar, bio, counts and follow button
+/// on top, their notes in an adaptive grid below.
 struct UserProfileView: View {
     @Environment(AuthModel.self) private var auth
     @Environment(\.dismiss) private var dismiss
     let model: UserProfileModel
     @State private var selectedNote: Note?
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 40), count: 5)
+    private let columns = [GridItem(.adaptive(minimum: 185, maximum: 240), spacing: 16)]
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 50) {
-                header
-                    .focusSection()
-
-                if model.notes.items.isEmpty, let error = model.notes.error {
-                    ErrorView(message: error) { await model.notes.retry() }
-                } else if model.notes.items.isEmpty, !model.notes.isLoading {
-                    Text("还没有发布笔记")
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 80)
-                }
-
-                LazyVGrid(columns: columns, spacing: 50) {
-                    ForEach(model.notes.items) { note in
-                        Button {
-                            selectedNote = note
-                        } label: {
-                            NoteCard(note: note)
-                        }
-                        .buttonStyle(.card)
-                        .task { await model.notes.loadMoreIfNeeded(current: note) }
+        SecondaryPageContainer(item: selectedNote) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text(model.profile?.nickname ?? author.nickname)
+                        .font(.headline)
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                            .liquidGlass(Circle(), interactive: true)
                     }
+                    .buttonStyle(.plain)
+                    .keyboardShortcut(.cancelAction)
+                    .help("关闭 (Esc)")
                 }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
 
-                if model.notes.isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
+                Divider()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        header
+
+                        Divider()
+
+                        if model.notes.items.isEmpty, let error = model.notes.error {
+                            ErrorView(message: error) { await model.notes.retry() }
+                        } else if model.notes.items.isEmpty, !model.notes.isLoading {
+                            Text("还没有发布笔记")
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 48)
+                        }
+
+                        LazyVGrid(columns: columns, spacing: 18) {
+                            ForEach(model.notes.items) { note in
+                                NoteCard(
+                                    note: note,
+                                    onOpen: { selectedNote = note },
+                                    onToggleLike: {
+                                        guard auth.isLoggedIn else {
+                                            model.actionError = "请先在“我”页面登录账号"
+                                            return
+                                        }
+                                        let client = auth.client
+                                        Task {
+                                            if let error = await model.notes.toggleLike(of: note, client: client) {
+                                                model.actionError = error
+                                            }
+                                        }
+                                    }
+                                )
+                                .task { await model.notes.loadMoreIfNeeded(current: note) }
+                            }
+                        }
+
+                        if model.notes.isLoading {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 16)
+                        }
+                    }
+                    .padding(24)
                 }
             }
-            .padding(.horizontal, 80)
-            .padding(.vertical, 60)
+        } detail: { note in
+            NoteDetailView(
+                note: note,
+                xsecSource: "pc_user",
+                onBack: { selectedNote = nil },
+                onLikeChange: { liked, likes in
+                    model.notes.update(note.id) {
+                        $0.liked = liked
+                        $0.likes = likes
+                    }
+                }
+            )
         }
-        .background(.background)
-        .onExitCommand { dismiss() }
+        .frame(minWidth: 880, idealWidth: 1020, minHeight: 620, idealHeight: 720)
+        .background(Color(nsColor: .windowBackgroundColor))
         .task { await model.load(client: auth.client) }
-        .fullScreenCover(item: $selectedNote) { note in
-            NoteDetailView(note: note, xsecSource: "pc_user")
-        }
         .alert("操作失败", isPresented: Binding(
             get: { model.actionError != nil },
             set: { if !$0 { model.actionError = nil } }
@@ -69,21 +117,21 @@ struct UserProfileView: View {
     private var author: Author { model.author }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 50) {
+        HStack(alignment: .top, spacing: 24) {
             AvatarView(
                 author: Author(id: author.id, nickname: model.profile?.nickname ?? author.nickname,
                                avatarURL: model.profile?.avatarURL ?? author.avatarURL),
-                size: 180
+                size: 96
             )
 
-            VStack(alignment: .leading, spacing: 20) {
-                HStack(spacing: 30) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 14) {
                     Text(model.profile?.nickname ?? author.nickname)
-                        .font(.largeTitle.bold())
+                        .font(.title2.bold())
                     if author.id != auth.currentUser?.userId {
                         FollowButton(relation: model.relation, nickname: author.nickname) { following in
                             guard auth.isLoggedIn else {
-                                model.actionError = "请先在“我”页面扫码登录"
+                                model.actionError = "请先在“我”页面登录账号"
                                 return
                             }
                             Task { await model.setFollowing(following, client: auth.client) }
@@ -96,22 +144,25 @@ struct UserProfileView: View {
                         .compactMap { $0 }
                     if !ids.isEmpty {
                         Text(ids.joined(separator: "  ·  "))
-                            .font(.callout)
+                            .font(.caption)
                             .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
                     }
                     if !profile.bio.isEmpty {
                         Text(profile.bio)
                             .font(.callout)
                             .lineLimit(4)
+                            .textSelection(.enabled)
                     }
-                    HStack(spacing: 50) {
+                    HStack(spacing: 24) {
                         ForEach(profile.stats, id: \.self) { stat in
-                            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            HStack(alignment: .firstTextBaseline, spacing: 4) {
                                 Text(stat.count).font(.headline)
                                 Text(stat.name).font(.callout).foregroundStyle(.secondary)
                             }
                         }
                     }
+                    .padding(.top, 2)
                 } else if let error = model.loadError {
                     Label(error, systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)
@@ -150,39 +201,25 @@ struct FollowButton: View {
     }
 }
 
-/// Filled with the accent color until followed, then a quiet outline, like the web.
+/// Native Liquid Glass follow pill: accent-tinted until followed, neutral glass when followed.
 private struct FollowStyle: ButtonStyle {
     let isFollowing: Bool
-    @Environment(\.isFocused) private var isFocused
+    @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .modifier(FollowLook(isFollowing: isFollowing, isLit: isFocused, isPressed: configuration.isPressed))
-    }
-}
-
-/// The follow button's look on its own, for views that show a highlight without taking focus.
-struct FollowLook: ViewModifier {
-    let isFollowing: Bool
-    let isLit: Bool
-    var isPressed = false
-
-    func body(content: Content) -> some View {
-        content
             .font(.callout.weight(.semibold))
-            .padding(.vertical, 12)
-            .padding(.horizontal, 32)
-            .foregroundStyle(isLit ? Color.black : (isFollowing ? Color.secondary : Color.white))
-            .background {
-                if isLit {
-                    Capsule().fill(Color.white)
-                } else if isFollowing {
-                    Capsule().strokeBorder(Color.secondary.opacity(0.6), lineWidth: 2)
-                } else {
-                    Capsule().fill(Color.accentColor)
-                }
-            }
-            .scaleEffect(isLit ? 1.1 : (isPressed ? 0.95 : 1))
-            .animation(.easeOut(duration: 0.15), value: isLit)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 16)
+            .foregroundStyle(isFollowing ? Color.secondary : Color.white)
+            .contentShape(Capsule())
+            .liquidGlass(
+                Capsule(),
+                tint: isFollowing ? nil : Color.accentColor,
+                interactive: true
+            )
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .onHover { isHovered = $0 }
     }
 }

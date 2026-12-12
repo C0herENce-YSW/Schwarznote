@@ -6,10 +6,7 @@
 import Foundation
 import Security
 
-/// Persists the login cookies (notably `web_session`) in the Keychain.
-///
-/// tvOS can purge an app's caches at any time, so HTTPCookieStorage alone is not a
-/// reliable place to keep a login across launches.
+/// Persists the login cookies (notably `web_session`) in the Keychain across launches.
 struct SessionStore {
     private let service = "com.seal-yue.Schwarznote.session"
     private let account = "cookies"

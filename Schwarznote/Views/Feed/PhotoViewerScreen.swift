@@ -5,16 +5,15 @@
 
 import SwiftUI
 
-/// A note's pictures, full screen. Swipe (or click) left and right to move between them; live
-/// photos play their motion when you arrive and again when you press select; a video opens the
-/// player. The back button closes it.
+/// Full-size lightbox for a note's pictures. Supports arrow keys, Prev/Next buttons,
+/// Live Photo replay, and Video playback. Escape closes it.
 struct PhotoViewerScreen: View {
     let media: [MediaItem]
 
+    @Environment(\.dismiss) private var dismiss
     @State private var index: Int
     @State private var playingLive = false
     @State private var video: PlayableVideo?
-    @State private var lastStep = Date.distantPast
     @State private var showsChrome = true
 
     init(media: [MediaItem], startAt index: Int) {
@@ -25,24 +24,62 @@ struct PhotoViewerScreen: View {
     private var current: MediaItem? { media.isEmpty ? nil : media[index] }
 
     var body: some View {
-        Button(action: activate) {
+        ZStack {
+            Color.black.ignoresSafeArea()
             stage
         }
-        .buttonStyle(BareButtonStyle())
-        .background(Color.black.ignoresSafeArea())
-        .overlay(alignment: .bottom) { chrome }
-        .background(SwipeMonitor(directions: [.left, .right]) { direction in
-            step(direction == .right ? 1 : -1)
-        })
-        .onMoveCommand { direction in
-            switch direction {
-            case .right: step(1)
-            case .left: step(-1)
-            default: break
+        .frame(minWidth: 920, idealWidth: 1120, minHeight: 640, idealHeight: 760)
+        .overlay(alignment: .topTrailing) {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.headline)
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+                    .liquidGlass(Circle(), interactive: true, clear: true)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .padding(18)
+        }
+        .overlay {
+            if media.count > 1 {
+                HStack {
+                    if index > 0 {
+                        Button { step(-1) } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                                .liquidGlass(Circle(), interactive: true, clear: true)
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.leftArrow, modifiers: [])
+                        .padding(.leading, 20)
+                    }
+                    Spacer()
+                    if index < media.count - 1 {
+                        Button { step(1) } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.title2.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                                .liquidGlass(Circle(), interactive: true, clear: true)
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut(.rightArrow, modifiers: [])
+                        .padding(.trailing, 20)
+                    }
+                }
             }
         }
+        .overlay(alignment: .bottom) { chrome }
         .onAppear { arrive() }
-        .fullScreenCover(item: $video) { video in
+        .sheet(item: $video) { video in
             VideoPlayerScreen(url: video.url)
         }
     }
@@ -58,12 +95,14 @@ struct PhotoViewerScreen: View {
                 }
                 if current.kind == .video {
                     Image(systemName: "play.circle.fill")
-                        .font(.system(size: 160))
-                        .foregroundStyle(.white, .black.opacity(0.4))
+                        .font(.system(size: 84))
+                        .foregroundStyle(.white, .black.opacity(0.45))
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .ignoresSafeArea()
+            .padding(24)
+            .contentShape(Rectangle())
+            .onTapGesture { activate() }
             .id(index)
             .transition(.opacity)
         }
@@ -72,47 +111,54 @@ struct PhotoViewerScreen: View {
     @ViewBuilder
     private var chrome: some View {
         if let current, showsChrome {
-            HStack(spacing: 24) {
+            HStack(spacing: 16) {
                 if current.kind == .livePhoto {
-                    Label("LIVE", systemImage: "livephoto")
-                        .font(.caption.bold())
+                    Button {
+                        playingLive = false
+                        DispatchQueue.main.async { playingLive = true }
+                    } label: {
+                        Label("LIVE · 重播", systemImage: "livephoto")
+                            .font(.caption.bold())
+                    }
+                    .buttonStyle(.plain)
                 }
                 if media.count > 1 {
                     Text("\(index + 1) / \(media.count)")
                         .monospacedDigit()
                 }
-                Text(hint(for: current))
-                    .foregroundStyle(.secondary)
+                let tip = hint(for: current)
+                if !tip.isEmpty {
+                    Text(tip)
+                        .foregroundStyle(.secondary)
+                }
             }
             .font(.callout)
-            .padding(.horizontal, 30)
-            .padding(.vertical, 14)
-            .background(.ultraThinMaterial, in: Capsule())
-            .padding(.bottom, 50)
+            .foregroundStyle(.white)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+            .liquidGlass(Capsule(), clear: true)
+            .padding(.bottom, 24)
             .transition(.opacity)
         }
     }
 
     private func hint(for item: MediaItem) -> String {
-        let move = media.count > 1 ? "左右滑动切换" : nil
+        let move = media.count > 1 ? "← / → 切换" : nil
         let select: String? = switch item.kind {
         case .image: nil
-        case .livePhoto: "按确认键重播实况"
-        case .video: "按确认键播放视频"
+        case .livePhoto: "点击重播实况"
+        case .video: "点击播放视频"
         }
         return [move, select].compactMap { $0 }.joined(separator: " · ")
     }
 
     private func step(_ delta: Int) {
-        guard media.count > 1, Date().timeIntervalSince(lastStep) > 0.3 else { return }
-        lastStep = Date()
         let target = index + delta
         guard media.indices.contains(target) else { return }
-        withAnimation(.easeInOut(duration: 0.25)) { index = target }
+        withAnimation(.easeInOut(duration: 0.2)) { index = target }
         arrive()
     }
 
-    /// Live photos play once on arrival; the hint fades after a few seconds so the photo is unobstructed.
     private func arrive() {
         playingLive = current?.kind == .livePhoto
         withAnimation { showsChrome = true }
@@ -128,15 +174,11 @@ struct PhotoViewerScreen: View {
         withAnimation { showsChrome = true }
         switch current.kind {
         case .image: break
-        case .livePhoto: playingLive = true
-        case .video: video = current.videoURL.map(PlayableVideo.init)
+        case .livePhoto:
+            playingLive = false
+            DispatchQueue.main.async { playingLive = true }
+        case .video:
+            video = current.videoURL.map(PlayableVideo.init)
         }
-    }
-}
-
-/// A button with no visual change on focus or press, for full-bleed content.
-struct BareButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
     }
 }

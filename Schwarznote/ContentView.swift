@@ -20,4 +20,5 @@ struct ContentView: View {
     ContentView()
         .environment(AuthModel())
         .environment(ShortcutCenter())
+        .environment(AppNavigation())
 }

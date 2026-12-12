@@ -9,7 +9,7 @@ import Observation
 /// State of one open note: detail, comments, and the like / collect / comment actions.
 /// Actions update the screen first and roll back if the server refuses.
 @Observable
-final class NoteDetailModel {
+final class NoteDetailModel: Identifiable {
     let note: Note
     /// Where the note was opened from: "pc_feed" for feed cards, the share link's source for 私信.
     let xsecSource: String
@@ -17,6 +17,8 @@ final class NoteDetailModel {
     private(set) var loadError: String?
     /// Shown as an alert when an action fails.
     var actionError: String?
+    /// Notifies the parent feed when the note's like state changes so cards stay in sync.
+    var onLikeChange: ((Bool, String) -> Void)?
     let comments = Pager<Comment>()
 
     private var xsecToken: String { note.xsecToken ?? "" }
@@ -50,12 +52,15 @@ final class NoteDetailModel {
     func toggleLike(client: XHSClient) async {
         guard let before = detail else { return }
         let liked = !before.liked
+        let likes = before.likes.adjustedCount(by: liked ? 1 : -1)
         detail?.liked = liked
-        detail?.likes = before.likes.adjustedCount(by: liked ? 1 : -1)
+        detail?.likes = likes
+        onLikeChange?(liked, likes)
         do {
             try await client.setLiked(liked, noteID: note.id)
         } catch {
             detail = before
+            onLikeChange?(before.liked, before.likes)
             actionError = error.localizedDescription
         }
     }

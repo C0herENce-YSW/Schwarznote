@@ -5,67 +5,150 @@
 
 import SwiftUI
 
-/// The 发现 page: channel bar on top, waterfall feed below.
+/// The 发现 page: immersive adaptive card grid driven by the sidebar channel menu.
 struct ExploreView: View {
-    @Environment(AuthModel.self) private var auth
-    @State private var feed = Pager<Note>()
-    @State private var channel = Channel.recommend
-    @State private var selectedNote: Note?
-    @FocusState private var focusedChannel: Channel?
+    let isActive: Bool
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 40), count: 5)
+    @Environment(AuthModel.self) private var auth
+    @Environment(AppNavigation.self) private var navigation
+    @Environment(ShortcutCenter.self) private var shortcuts
+    @State private var feed = Pager<Note>()
+    @State private var selectedNote: Note?
+    @State private var actionError: String?
+    @State private var refreshNonce = 0
+
+    private let columns = [GridItem(.adaptive(minimum: 195, maximum: 260), spacing: 18)]
 
     var body: some View {
-        ScrollViewReader { scroll in
-            ScrollView {
-                VStack(alignment: .leading, spacing: 40) {
-                    ChipBar(items: Channel.allCases, title: \.rawValue, selection: $channel, focus: $focusedChannel, wraps: true)
-                        .id(ScrollTop.id)
+        SecondaryPageContainer(item: selectedNote) {
+            ScrollViewReader { scroll in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id(ScrollTop.id)
 
-                    if feed.items.isEmpty, let error = feed.error {
-                        ErrorView(message: error) { await feed.retry() }
-                    }
+                        if feed.items.isEmpty, let error = feed.error {
+                            ErrorView(message: error) { await feed.retry() }
+                        }
 
-                    LazyVGrid(columns: columns, spacing: 50) {
-                        ForEach(feed.items) { note in
-                            Button {
-                                selectedNote = note
-                            } label: {
-                                NoteCard(note: note)
+                        LazyVGrid(columns: columns, spacing: 20) {
+                            ForEach(feed.items) { note in
+                                NoteCard(
+                                    note: note,
+                                    onOpen: { selectedNote = note },
+                                    onToggleLike: { like(note) }
+                                )
+                                .task { await feed.loadMoreIfNeeded(current: note) }
                             }
-                            .buttonStyle(.card)
-                            .task { await feed.loadMoreIfNeeded(current: note) }
+                        }
+
+                        if feed.isLoading {
+                            ProgressView()
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 16)
                         }
                     }
+                    .padding(20)
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    GlassContainer(spacing: 10) {
+                        VStack(spacing: 10) {
+                            Button {
+                                withAnimation(.snappy(duration: 0.28)) {
+                                    scroll.scrollTo(ScrollTop.id, anchor: .top)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.up.to.line")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 38, height: 38)
+                                    .contentShape(Circle())
+                                    .liquidGlass(Circle(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help("返回顶部")
 
-                    if feed.isLoading {
-                        ProgressView()
-                            .frame(maxWidth: .infinity)
+                            Button {
+                                refreshNonce += 1
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 38, height: 38)
+                                    .contentShape(Circle())
+                                    .liquidGlass(Circle(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help("刷新发现页 (⌘R)")
+                        }
+                    }
+                    .padding(22)
+                }
+                .background {
+                    if isActive && selectedNote == nil {
+                        Button("") { refreshNonce += 1 }
+                            .keyboardShortcut("r", modifiers: .command)
+                            .opacity(0)
+                            .allowsHitTesting(false)
                     }
                 }
-                .padding(.horizontal, 60)
-                .padding(.vertical, 40)
+                .onChange(of: isActive, initial: true) { _, active in
+                    if active {
+                        shortcuts.backToTopHandler = {
+                            withAnimation { scroll.scrollTo(ScrollTop.id, anchor: .top) }
+                        }
+                    }
+                }
             }
-            .backButtonReturnsToTop(isAtTop: focusedChannel != nil) {
-                withAnimation { scroll.scrollTo(ScrollTop.id, anchor: .top) }
-                focusedChannel = channel
+        } detail: { note in
+            NoteDetailView(
+                note: note,
+                onBack: { selectedNote = nil },
+                onLikeChange: { liked, likes in
+                    feed.update(note.id) {
+                        $0.liked = liked
+                        $0.likes = likes
+                    }
+                }
+            )
+        }
+        .onChange(of: navigation.exploreChannel) { _, _ in
+            if selectedNote != nil {
+                selectedNote = nil
             }
         }
-        .task(id: "\(auth.contentKey ?? "")-\(channel.category)") {
+        .task(id: "\(auth.contentKey ?? "")-\(navigation.exploreChannel.category)-\(refreshNonce)") {
             guard auth.contentKey != nil else { return }
             let client = auth.client
-            let category = channel.category
+            let category = navigation.exploreChannel.category
             await feed.reset { cursor, count in
                 try await client.homefeed(category: category, cursor: cursor, noteIndex: count)
             }
             #if DEBUG
-            // Launch argument for testing without a remote, e.g. `-openNote 3`.
+            // Launch argument for testing, e.g. `-openNote 3`.
             let index = UserDefaults.standard.integer(forKey: "openNote")
             if index > 0, index <= feed.items.count { selectedNote = feed.items[index - 1] }
             #endif
         }
-        .fullScreenCover(item: $selectedNote) { note in
-            NoteDetailView(note: note)
+        .alert("操作失败", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("好") {}
+        } message: {
+            Text(actionError ?? "")
+        }
+    }
+
+    private func like(_ note: Note) {
+        guard auth.isLoggedIn else {
+            actionError = "请先在“我”页面登录账号"
+            return
+        }
+        let client = auth.client
+        Task {
+            if let error = await feed.toggleLike(of: note, client: client) {
+                actionError = error
+            }
         }
     }
 }
@@ -75,119 +158,71 @@ enum ScrollTop {
     static let id = "top"
 }
 
-/// Error message with a focusable retry button.
+/// Error message with a retry button.
 struct ErrorView: View {
     let message: String
     let retry: () async -> Void
 
     var body: some View {
-        VStack(spacing: 30) {
+        VStack(spacing: 14) {
             Label(message, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
             Button("重试") { Task { await retry() } }
+                .liquidGlassButton(prominent: true)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 80)
-        // The button sits in the middle of the page; a full-width section lets moving down
-        // from a chip at either side still reach it.
-        .focusSection()
+        .padding(.vertical, 48)
     }
 }
 
-/// Horizontal row of pill chips (推荐, 穿搭, 美食 … or the notification lists).
+/// Horizontal row of pill chips (推荐, 穿搭, 美食 … or inbox / search filters).
 struct ChipBar<Item: Hashable>: View {
     let items: [Item]
     let title: (Item) -> String
     @Binding var selection: Item
-    /// Which chip has focus; the page uses it to tell whether focus is in its top row.
-    var focus: FocusState<Item?>.Binding
-    /// Moving right from the last chip goes to the first, and left from the first to the last.
-    var wraps = false
-
-    /// Invisible stops just past each end. The focus engine moves onto them like onto any
-    /// chip (so swipes work, not just clicks), and they hand focus straight to the other end.
-    @FocusState private var edgeStop: HorizontalEdge?
-
-    /// While focus is elsewhere only the selected chip can take it, so arriving from the tab
-    /// bar or the feed always lands there directly, without first touching the nearest chip.
-    private var hasFocus: Bool { focus.wrappedValue != nil || edgeStop != nil }
 
     var body: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 20) {
-                if wraps { stop(.leading) }
-                ForEach(items, id: \.self) { item in
-                    Button {
-                        selection = item
-                    } label: {
-                        Text(title(item))
-                            .font(.headline)
-                            .fontWeight(item == selection ? .bold : .regular)
-                            .padding(.horizontal, 12)
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(items, id: \.self) { item in
+                        Button {
+                            selection = item
+                        } label: {
+                            Text(title(item))
+                                .font(.callout)
+                                .fontWeight(item == selection ? .semibold : .regular)
+                        }
+                        .buttonStyle(ChipStyle(isSelected: item == selection))
                     }
-                    .buttonStyle(ChipStyle(isSelected: item == selection))
-                    .focused(focus, equals: item)
-                    .disabled(!hasFocus && item != selection)
                 }
-                if wraps { stop(.trailing) }
             }
-            .padding(.vertical, 20)
+            .padding(.vertical, 3)
+            .padding(.horizontal, 2)
         }
-        .scrollClipDisabled()
-        // Lets the selected chip be reached from anywhere above or below the row.
-        .focusSection()
-        // Resting on a chip switches to it; passing over chips on the way doesn't.
-        .task(id: focus.wrappedValue) {
-            guard let item = focus.wrappedValue, item != selection else { return }
-            try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
-            selection = item
-        }
-        .onChange(of: edgeStop) { _, edge in
-            if let edge { wrap(from: edge) }
-        }
-    }
-
-    private func stop(_ edge: HorizontalEdge) -> some View {
-        Color.white.opacity(0.001)
-            .frame(width: 2, height: 60)
-            .focusable(hasFocus)
-            .focused($edgeStop, equals: edge)
-    }
-
-    /// Stops are only reachable from inside the row, so landing on one means a move off that end.
-    private func wrap(from edge: HorizontalEdge) {
-        guard let first = items.first, let last = items.last else { return }
-        focus.wrappedValue = edge == .leading ? last : first
     }
 }
 
-/// Pill-shaped chip: filled when selected, scaled up when focused.
+/// Pill-shaped desktop chip using native Liquid Glass with selected & hover states.
 struct ChipStyle: ButtonStyle {
     let isSelected: Bool
-    @Environment(\.isFocused) private var isFocused
+    @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .modifier(ChipLook(isSelected: isSelected, isLit: isFocused, isPressed: configuration.isPressed))
-    }
-}
-
-/// The chip look on its own, for views that show a highlight without taking focus.
-struct ChipLook: ViewModifier {
-    let isSelected: Bool
-    let isLit: Bool
-    var isPressed = false
-
-    func body(content: Content) -> some View {
-        content
-            .padding(.vertical, 14)
-            .padding(.horizontal, 20)
-            .foregroundStyle(isLit ? Color.black : (isSelected ? Color.primary : Color.secondary))
-            .background {
-                Capsule().fill(isLit ? Color.white : (isSelected ? Color.primary.opacity(0.12) : .clear))
-            }
-            .scaleEffect(isLit ? 1.1 : (isPressed ? 0.95 : 1))
-            .animation(.easeOut(duration: 0.15), value: isLit)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 14)
+            .foregroundStyle(isSelected ? Color.white : (isHovered ? Color.primary : Color.secondary))
+            .contentShape(Capsule())
+            .liquidGlass(
+                Capsule(),
+                tint: isSelected ? Color.accentColor : nil,
+                interactive: true
+            )
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .animation(.easeOut(duration: 0.12), value: isSelected)
+            .onHover { isHovered = $0 }
     }
 }

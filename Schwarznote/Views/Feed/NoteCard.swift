@@ -3,53 +3,133 @@
 //  Schwarznote
 //
 
+import AppKit
 import SwiftUI
 
-/// One note in the grid: cover, title, author and like count. Every card has the same
-/// shape (3:4 cover, two title lines) so rows line up.
+/// One note in the grid: cover, title, author and an interactive like button.
+/// Clicking the cover/title/author opens the note; clicking the heart toggles like directly.
 struct NoteCard: View {
     let note: Note
+    var onOpen: (() -> Void)? = nil
+    var onToggleLike: (() -> Void)? = nil
+
+    @State private var isCardHovered = false
+    @State private var isLikeHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear
-                .aspectRatio(3.0 / 4.0, contentMode: .fit)
-                .overlay { NoteCover(note: note) }
-                .clipped()
-                .overlay(alignment: .topTrailing) {
-                    if note.isVideo {
-                        Image(systemName: "play.circle.fill")
-                            .font(.title2)
-                            .foregroundStyle(.white, .black.opacity(0.35))
-                            .padding(16)
-                    }
+            Button {
+                onOpen?()
+            } label: {
+                VStack(alignment: .leading, spacing: 0) {
+                    Color.clear
+                        .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                        .overlay { NoteCover(note: note) }
+                        .clipped()
+                        .overlay(alignment: .topTrailing) {
+                            if note.isVideo {
+                                Image(systemName: "play.fill")
+                                    .font(.caption.weight(.bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 26, height: 26)
+                                    .liquidGlass(Circle(), clear: true)
+                                    .padding(10)
+                            }
+                        }
+
+                    Text(note.title.isEmpty ? "无标题" : note.title)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(note.title.isEmpty ? .secondary : .primary)
+                        .lineLimit(2, reservesSpace: true)
+                        .multilineTextAlignment(.leading)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 10)
                 }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
 
-            VStack(alignment: .leading, spacing: 14) {
-                Text(note.title)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.leading)
+            HStack(spacing: 6) {
+                Button {
+                    onOpen?()
+                } label: {
+                    HStack(spacing: 6) {
+                        AvatarView(author: note.author, size: 20)
+                        Text(note.author.nickname)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                HStack(spacing: 10) {
-                    AvatarView(author: note.author, size: 36)
-                    Text(note.author.nickname)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer(minLength: 8)
-                    Image(systemName: "heart")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Text(note.likes)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                if let onToggleLike {
+                    Button(action: onToggleLike) {
+                        likeLabel
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .contentShape(Capsule())
+                            .liquidGlass(
+                                Capsule(),
+                                tint: note.liked ? Color.accentColor.opacity(0.2) : nil,
+                                interactive: true
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { isLikeHovered = $0 }
+                    .help(note.liked ? "取消点赞" : "点赞")
+                } else {
+                    likeLabel
                 }
             }
-            .padding(.horizontal, 18)
-            .padding(.vertical, 16)
+            .padding(.horizontal, 12)
+            .padding(.top, 6)
+            .padding(.bottom, 10)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .liquidGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .shadow(
+            color: .black.opacity(isCardHovered ? 0.16 : 0.06),
+            radius: isCardHovered ? 12 : 4,
+            y: isCardHovered ? 4 : 2
+        )
+        .scaleEffect(isCardHovered ? 1.012 : 1)
+        .animation(.easeOut(duration: 0.15), value: isCardHovered)
+        .onHover { isCardHovered = $0 }
+    }
+
+    private var likeLabel: some View {
+        HStack(spacing: 4) {
+            Image(systemName: note.liked ? "heart.fill" : "heart")
+                .font(.caption)
+                .foregroundStyle(note.liked ? Color.accentColor : .secondary)
+            Text(note.likes)
+                .font(.caption)
+                .foregroundStyle(note.liked ? Color.accentColor : .secondary)
+                .monospacedDigit()
+        }
+        .animation(.easeOut(duration: 0.15), value: note.liked)
+    }
+}
+
+/// Interactive desktop button style for card-like buttons (live cards, user search cards).
+struct NoteCardButtonStyle: ButtonStyle {
+    @State private var isHovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .shadow(
+                color: .black.opacity(isHovered ? 0.16 : 0.06),
+                radius: isHovered ? 12 : 4,
+                y: isHovered ? 4 : 2
+            )
+            .scaleEffect(configuration.isPressed ? 0.985 : (isHovered ? 1.012 : 1))
+            .animation(.easeOut(duration: 0.15), value: isHovered)
+            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .onHover { isHovered = $0 }
     }
 }
 
@@ -86,7 +166,7 @@ struct NoteCover: View {
         )
         .overlay {
             Image(systemName: "photo")
-                .font(.largeTitle)
+                .font(.title)
                 .foregroundStyle(.white.opacity(0.5))
         }
     }

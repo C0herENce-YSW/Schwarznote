@@ -40,13 +40,14 @@ nonisolated struct Note: Identifiable, Hashable, Sendable, Decodable {
     /// Cover width / height, used to size cards in the waterfall.
     let coverAspectRatio: CGFloat
     /// Already formatted by the server, e.g. "453" or "1.2万".
-    let likes: String
+    var likes: String
+    var liked: Bool
     let isVideo: Bool
 
     private struct NotANote: Error {}
 
     init(id: String, xsecToken: String?, title: String, author: Author, coverURL: URL?,
-         coverAspectRatio: CGFloat = 3.0 / 4.0, likes: String = "0", isVideo: Bool = false) {
+         coverAspectRatio: CGFloat = 3.0 / 4.0, likes: String = "0", liked: Bool = false, isVideo: Bool = false) {
         self.id = id
         self.xsecToken = xsecToken
         self.title = title
@@ -54,6 +55,7 @@ nonisolated struct Note: Identifiable, Hashable, Sendable, Decodable {
         self.coverURL = coverURL
         self.coverAspectRatio = coverAspectRatio
         self.likes = likes
+        self.liked = liked
         self.isVideo = isVideo
     }
 
@@ -73,8 +75,34 @@ nonisolated struct Note: Identifiable, Hashable, Sendable, Decodable {
         } else {
             coverAspectRatio = 3.0 / 4.0
         }
-        likes = card.nested("interact_info")?.string("liked_count") ?? "0"
+        let interact = card.nested("interact_info")
+        likes = interact?.string("liked_count") ?? "0"
+        liked = interact?.value(Bool.self, "liked") ?? false
         isVideo = card.string("type") == "video"
+    }
+}
+
+extension Pager where Item == Note {
+    /// Optimistically toggles a note's like state directly from a feed grid, rolling back on failure.
+    /// Returns an error description if the request failed, or `nil` on success.
+    @discardableResult
+    func toggleLike(of note: Note, client: XHSClient) async -> String? {
+        let newLiked = !note.liked
+        let newLikes = note.likes.adjustedCount(by: newLiked ? 1 : -1)
+        update(note.id) {
+            $0.liked = newLiked
+            $0.likes = newLikes
+        }
+        do {
+            try await client.setLiked(newLiked, noteID: note.id)
+            return nil
+        } catch {
+            update(note.id) {
+                $0.liked = note.liked
+                $0.likes = note.likes
+            }
+            return error.localizedDescription
+        }
     }
 }
 

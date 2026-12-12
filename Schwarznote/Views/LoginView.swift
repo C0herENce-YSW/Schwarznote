@@ -2,123 +2,184 @@
 //  LoginView.swift
 //  Schwarznote
 //
+//  Direct in-app browser login: opens xiaohongshu.com in a real macOS WKWebView
+//  sharing WKWebsiteDataStore.default(), and automatically reads the logged-in account once
+//  authentication completes.
+//
 
+import AppKit
 import SwiftUI
 
 struct LoginView: View {
     @Environment(AuthModel.self) private var auth
-    @State private var model = QRLoginModel()
-    @State private var attempt = 0
-    /// Also settable as a launch argument for testing, e.g. `-loginMethod api`.
-    @AppStorage("loginMethod") private var method = LoginMethod.web
+    @State private var controller = WebBrowserController()
+    @State private var statusMessage = "请在下方浏览器中登录小红书，登录完成后会自动同步账号"
+    @State private var isSyncing = false
+    @State private var ignoredGuestSessions: Set<String> = []
 
     var body: some View {
-        @Bindable var auth = auth
+        VStack(spacing: 0) {
+            toolbar
+            Divider()
+            statusBanner
+            Divider()
 
-        HStack(spacing: 100) {
-            qrPanel
-                .frame(width: 520, height: 520)
+            InteractiveWebView(controller: controller)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onAppear {
+            controller.onNavigationFinished = {
+                Task { await checkForLogin(manual: false) }
+            }
+            if controller.currentURL == nil, let url = URL(string: auth.region.webOrigin + "/login") {
+                controller.load(url)
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard !Task.isCancelled else { break }
+                await checkForLogin(manual: false)
+            }
+        }
+        .sheet(item: $controller.popupWebView) { box in
+            PopupBrowserSheet(webView: box.webView, title: "登录小红书") {
+                controller.popupWebView = nil
+            }
+        }
+    }
 
-            VStack(alignment: .leading, spacing: 24) {
-                Text("Schwarznote")
-                    .font(.largeTitle.bold())
-                Text("打开手机上的小红书 App，扫描左侧二维码登录")
-                    .font(.title3)
+    private var toolbar: some View {
+        GlassContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 4) {
+                    Button { controller.goBack() } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .disabled(!controller.canGoBack)
+
+                    Button { controller.goForward() } label: {
+                        Image(systemName: "chevron.right")
+                    }
+                    .disabled(!controller.canGoForward)
+
+                    Button { controller.reload() } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                }
+                .liquidGlassButton()
+                .controlSize(.small)
+
+                Text(controller.currentURL?.absoluteString ?? auth.region.webOrigin + "/login")
+                    .font(.caption)
                     .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .liquidGlass(Capsule())
 
-                statusLabel
-                    .font(.callout)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                Picker("地区", selection: $auth.region) {
-                    ForEach(XHSRegion.allCases) { region in
-                        Text(region.displayName).tag(region)
+                Button {
+                    Task { await checkForLogin(manual: true) }
+                } label: {
+                    if isSyncing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Label("读取登录账号", systemImage: "person.crop.circle.badge.checkmark")
                     }
                 }
-                .frame(maxWidth: 700)
-
-                Picker("登录方式", selection: $method) {
-                    ForEach(LoginMethod.allCases) { method in
-                        Text(method.title).tag(method)
-                    }
-                }
-                .frame(maxWidth: 700)
-
-
-                if case .failed = model.phase {
-                    Button("重试") { attempt += 1 }
-                }
+                .liquidGlassButton(prominent: true)
+                .controlSize(.small)
+                .disabled(isSyncing)
             }
-            .frame(maxWidth: 900, alignment: .leading)
         }
-        .padding(.horizontal, 80)
-        // Restart the flow on retry, or when the method or region (and so the client) changes.
-        .task(id: "\(attempt)-\(method.rawValue)-\(auth.region.rawValue)") {
-            await model.run(auth: auth, method: method)
-        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
     }
 
-    @ViewBuilder
-    private var qrPanel: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 32)
-                .fill(.white)
-            switch model.phase {
-            case .loading:
+    private var statusBanner: some View {
+        HStack(spacing: 8) {
+            if isSyncing || controller.isLoading {
                 ProgressView()
-                    .tint(.black)
-            case .showing(let code, let status):
-                Group {
-                    switch code {
-                    case .link(let url):
-                        QRCodeImage(content: url)
-                    case .picture(let data):
-                        if let image = UIImage(data: data) {
-                            // Scaled up square by square, so it stays sharp.
-                            Image(uiImage: image)
-                                .interpolation(.none)
-                                .resizable()
-                                .scaledToFit()
-                        }
-                    }
-                }
-                .padding(36)
-                .opacity(status == .scanned ? 0.25 : 1)
-                if status == .scanned {
-                    Image(systemName: "checkmark.circle.fill")
-                        .font(.system(size: 120))
-                        .foregroundStyle(.green)
-                }
-            case .failed:
+                    .controlSize(.small)
+            } else if controller.errorMessage != nil {
                 Image(systemName: "exclamationmark.triangle.fill")
-                    .font(.system(size: 120))
                     .foregroundStyle(.orange)
+            } else {
+                Image(systemName: "globe")
+                    .foregroundStyle(.secondary)
+            }
+
+            Text(controller.errorMessage ?? statusMessage)
+                .font(.caption)
+                .foregroundStyle(controller.errorMessage != nil ? .orange : .secondary)
+                .lineLimit(2)
+
+            Spacer()
+
+            if controller.errorMessage != nil {
+                Button("清除提示") {
+                    controller.errorMessage = nil
+                }
+                .buttonStyle(.link)
+                .font(.caption)
             }
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6))
     }
 
-    @ViewBuilder
-    private var statusLabel: some View {
-        switch model.phase {
-        case .loading:
-            Label("正在生成二维码…", systemImage: "hourglass")
-        case .showing(_, let status):
-            switch status {
-            case .waitingForScan:
-                Label("等待扫码", systemImage: "qrcode.viewfinder")
-            case .scanned:
-                Label("已扫码，请在手机上确认登录", systemImage: "iphone")
-            case .confirmed:
-                Label("登录中…", systemImage: "person.crop.circle.badge.checkmark")
-            case .expired:
-                Label("二维码已过期，正在刷新…", systemImage: "arrow.clockwise")
-            case .unknown(let raw):
-                Label("未知状态（\(raw)）", systemImage: "questionmark.circle")
+    private func checkForLogin(manual: Bool) async {
+        guard !isSyncing, !auth.isLoggedIn else { return }
+
+        var domains = [auth.region.siteDomain]
+        if let active = controller.currentSiteDomain, !domains.contains(active) {
+            domains.append(active)
+        }
+
+        var foundSession: (domain: String, value: String)?
+        for domain in domains {
+            if let value = await WebPage.sessionCookieValue(for: domain), !value.isEmpty {
+                if manual || !ignoredGuestSessions.contains(value) {
+                    foundSession = (domain, value)
+                    break
+                }
             }
-        case .failed(let message):
-            Label(message, systemImage: "xmark.octagon")
-                .foregroundStyle(.orange)
+        }
+
+        guard let session = foundSession else {
+            if manual {
+                controller.errorMessage = "还没有检测到登录凭证，请先在下方浏览器中完成登录。"
+            }
+            return
+        }
+
+        isSyncing = true
+        controller.errorMessage = nil
+        statusMessage = "检测到登录状态，正在读取账号信息…"
+        defer { isSyncing = false }
+
+        do {
+            try await auth.completeBrowserLogin(preferredDomain: session.domain)
+        } catch BrowserLoginError.guestSession {
+            ignoredGuestSessions.insert(session.value)
+            statusMessage = "请在下方浏览器中登录小红书，登录完成后会自动同步账号"
+            if manual {
+                controller.errorMessage = BrowserLoginError.guestSession.localizedDescription
+            }
+        } catch BrowserLoginError.noSession {
+            statusMessage = "请在下方浏览器中登录小红书，登录完成后会自动同步账号"
+            if manual {
+                controller.errorMessage = BrowserLoginError.noSession.localizedDescription
+            }
+        } catch {
+            statusMessage = "请在下方浏览器中登录小红书，登录完成后会自动同步账号"
+            if manual {
+                controller.errorMessage = "读取账号失败：\(error.localizedDescription)"
+            }
         }
     }
 }

@@ -5,40 +5,51 @@
 
 import Foundation
 
-/// Mainland China uses xiaohongshu.com; outside China the web app redirects to rednote.com.
-/// The API paths are the same on both.
+/// Xiaohongshu (xiaohongshu.com) site endpoints.
 enum XHSRegion: String, CaseIterable, Identifiable, Sendable {
     case china
-    case international
 
     var id: String { rawValue }
 
-    var displayName: String {
-        switch self {
-        case .china: "小红书（国内）"
-        case .international: "rednote（海外）"
-        }
-    }
+    var displayName: String { "小红书" }
 
     var apiBaseURL: URL {
-        switch self {
-        case .china: URL(string: "https://edith.xiaohongshu.com")!
-        case .international: URL(string: "https://webapi.rednote.com")!
-        }
+        URL(string: "https://edith.xiaohongshu.com")!
     }
 
-    var webOrigin: String {
-        switch self {
-        case .china: "https://www.xiaohongshu.com"
-        case .international: "https://www.rednote.com"
-        }
+    /// Xiaohongshu's web live square API host.
+    var liveAPIBaseURL: URL {
+        URL(string: "https://live-room.xiaohongshu.com")!
+    }
+
+    var webOrigin: String { "https://www.xiaohongshu.com" }
+
+    var creatorOrigin: String { "https://creator.xiaohongshu.com" }
+
+    var publishURL: URL {
+        URL(string: creatorOrigin + "/publish/publish")!
+    }
+
+    var noteManagerURL: URL {
+        URL(string: creatorOrigin + "/new/note-manager")!
+    }
+
+    var creatorHomeURL: URL {
+        URL(string: creatorOrigin + "/new/home")!
+    }
+
+    var liveListURL: URL {
+        URL(string: webOrigin + "/livelist")!
+    }
+
+    var liveCenterURL: URL {
+        URL(string: creatorOrigin + "/live_center")!
+    }
+
+    func liveRoomURL(roomID: String) -> URL {
+        URL(string: webOrigin + "/livestream/\(roomID)")!
     }
 
     /// The site's registrable domain, which its cookies belong to.
-    var siteDomain: String {
-        switch self {
-        case .china: "xiaohongshu.com"
-        case .international: "rednote.com"
-        }
-    }
+    var siteDomain: String { "xiaohongshu.com" }
 }
