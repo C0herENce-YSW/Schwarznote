@@ -8,17 +8,16 @@
 import SwiftUI
 
 struct ContentView: View {
+    @Environment(AuthModel.self) private var auth
+
     var body: some View {
-        VStack {
-            Image(systemName: "globe")
-                .imageScale(.large)
-                .foregroundStyle(.tint)
-            Text("Hello, world!")
-        }
-        .padding()
+        MainView()
+            .task { await auth.restore() }
     }
 }
 
 #Preview {
     ContentView()
+        .environment(AuthModel())
+        .environment(ShortcutCenter())
 }
