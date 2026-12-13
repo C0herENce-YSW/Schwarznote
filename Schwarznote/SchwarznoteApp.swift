@@ -33,9 +33,14 @@ final class AppNavigation {
     var exploreSearchSubmitNonce = 0
     var liveSearchText = ""
     var liveSearchSubmitNonce = 0
-    /// Triggered by the top bar's circular scroll-to-top and refresh buttons.
+    /// Triggered by tapping the active tab or bottom-right controls.
     var scrollToTopNonce = 0
     var refreshNonce = 0
+    /// Live top-of-scroll state per tab so tapping an active tab refreshes when already at top,
+    /// or scrolls to top first when scrolled down.
+    var isExploreAtTop = true
+    var isLiveAtTop = true
+    var isMessagesAtTop = true
 }
 
 @main
@@ -45,6 +50,7 @@ struct SchwarznoteApp: App {
     @State private var navigation = AppNavigation()
     @State private var layoutSettings = NoteLayoutSettings()
     @State private var appearance = AppearanceSettings()
+    @State private var privacy = PrivacySettings()
 
     var body: some Scene {
         WindowGroup("") {
@@ -55,6 +61,7 @@ struct SchwarznoteApp: App {
                 .environment(navigation)
                 .environment(layoutSettings)
                 .environment(appearance)
+                .environment(privacy)
                 .environment(\.font, appearance.font(.body))
                 .background(PressMonitor(center: shortcuts))
         }
@@ -62,7 +69,7 @@ struct SchwarznoteApp: App {
         .defaultSize(width: 1280, height: 820)
         .commands {
             CommandMenu("导航") {
-                Button("发现") {
+                Button("主页") {
                     navigation.showingAccountPage = false
                     navigation.selection = .explore
                 }
@@ -100,12 +107,13 @@ struct SchwarznoteApp: App {
 
         Settings {
             SettingsView()
-                .frame(minWidth: 740, idealWidth: 820, minHeight: 580, idealHeight: 680)
+                .frame(minWidth: 820, idealWidth: 900, minHeight: 640, idealHeight: 720)
                 .environment(auth)
                 .environment(shortcuts)
                 .environment(navigation)
                 .environment(layoutSettings)
                 .environment(appearance)
+                .environment(privacy)
                 .environment(\.font, appearance.font(.body))
                 .background(appearance.backgroundColor)
         }

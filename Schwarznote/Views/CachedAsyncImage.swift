@@ -34,10 +34,24 @@ actor ImageDecodeCache {
     }()
 
     private var inFlight: [String: Task<NSImage?, Never>] = [:]
+    private var approximateMemoryBytes: Int64 = 0
 
     nonisolated func cachedSynchronously(url: URL, maxPixelSize: Int) -> NSImage? {
         // NSCache is thread-safe for concurrent reads.
         cache.object(forKey: Self.cacheKey(url: url, maxPixelSize: maxPixelSize))
+    }
+
+    func estimatedBytes() -> Int64 {
+        let disk = Int64(session.configuration.urlCache?.currentDiskUsage ?? 0)
+        let mem = Int64(session.configuration.urlCache?.currentMemoryUsage ?? 0)
+        return disk + mem + approximateMemoryBytes
+    }
+
+    func clearCache() {
+        cache.removeAllObjects()
+        approximateMemoryBytes = 0
+        session.configuration.urlCache?.removeAllCachedResponses()
+        URLCache.shared.removeAllCachedResponses()
     }
 
     func image(for url: URL, maxPixelSize: Int) async -> NSImage? {
@@ -67,6 +81,7 @@ actor ImageDecodeCache {
             if let decoded {
                 let cost = Int(decoded.size.width * decoded.size.height * 4)
                 cache.setObject(decoded, forKey: key, cost: max(cost, 1))
+                approximateMemoryBytes = min(approximateMemoryBytes + Int64(max(cost, 1)), 140 * 1024 * 1024)
             }
             return decoded
         }

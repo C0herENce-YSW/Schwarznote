@@ -7,11 +7,122 @@ import AppKit
 import AVFoundation
 import AVKit
 import SwiftUI
+import UniformTypeIdentifiers
+
+// MARK: - Media Saver (Right-click Save Image / Copy Image / Save Video)
+
+@MainActor
+enum MediaSaver {
+    private static func sanitizedBaseName(_ raw: String, fallback: String) -> String {
+        let cleaned = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+            .replacingOccurrences(of: "\n", with: " ")
+        let prefix = String(cleaned.prefix(40)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return prefix.isEmpty ? fallback : prefix
+    }
+
+    private static func fetchData(from url: URL) async throws -> Data {
+        if url.isFileURL {
+            return try Data(contentsOf: url)
+        }
+        var request = URLRequest(url: url)
+        request.setValue(WebPage.userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://www.xiaohongshu.com/", forHTTPHeaderField: "Referer")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw URLError(.badServerResponse)
+        }
+        return data
+    }
+
+    static func saveImage(url: URL?, suggestedName: String = "") {
+        guard let url else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.jpeg, .png]
+        panel.nameFieldStringValue = sanitizedBaseName(suggestedName, fallback: "Schwarznote-Image") + ".jpg"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+
+        Task {
+            do {
+                let raw = try await fetchData(from: url)
+                let outputData: Data
+                if destination.pathExtension.lowercased() == "png",
+                   let nsImg = NSImage(data: raw),
+                   let tiff = nsImg.tiffRepresentation,
+                   let rep = NSBitmapImageRep(data: tiff),
+                   let png = rep.representation(using: .png, properties: [:])
+                {
+                    outputData = png
+                } else if let nsImg = NSImage(data: raw),
+                          let tiff = nsImg.tiffRepresentation,
+                          let rep = NSBitmapImageRep(data: tiff),
+                          let jpg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.94])
+                {
+                    outputData = jpg
+                } else {
+                    outputData = raw
+                }
+                try outputData.write(to: destination, options: .atomic)
+            } catch {
+                presentError("保存图片失败：\(error.localizedDescription)")
+            }
+        }
+    }
+
+    static func copyImage(url: URL?) {
+        guard let url else { return }
+        Task {
+            if let raw = try? await fetchData(from: url), let image = NSImage(data: raw) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.writeObjects([image])
+            }
+        }
+    }
+
+    static func saveVideo(urls: [URL], suggestedName: String = "") {
+        guard !urls.isEmpty else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.mpeg4Movie]
+        panel.nameFieldStringValue = sanitizedBaseName(suggestedName, fallback: "Schwarznote-Video") + ".mp4"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+
+        Task {
+            var lastError: Error?
+            for url in urls {
+                do {
+                    let data = try await fetchData(from: url)
+                    try data.write(to: destination, options: .atomic)
+                    return
+                } catch {
+                    lastError = error
+                }
+            }
+            if let lastError {
+                presentError("保存视频失败：\(lastError.localizedDescription)")
+            }
+        }
+    }
+
+    private static func presentError(_ message: String) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "保存失败"
+        alert.informativeText = message
+        alert.runModal()
+    }
+}
 
 /// Left side of a note: inline video player for video notes, or image / live photo stage
-/// with prev/next arrows, clickable thumbnail strip, and click-to-zoom lightbox.
+/// with prev/next arrows, clickable thumbnail strip, right-click save (respecting author permission),
+/// and zoom lightbox.
 struct MediaViewer: View {
     let media: [MediaItem]
+    let canSaveMedia: Bool
+    let suggestedTitle: String
     private let controlledIndex: Binding<Int>?
     private let fullScreenRequest: Binding<Bool>?
 
@@ -22,14 +133,24 @@ struct MediaViewer: View {
     @State private var isHoveringStage = false
     @State private var isHoveringIndicator = false
 
-    init(media: [MediaItem]) {
+    init(media: [MediaItem], canSaveMedia: Bool = true, suggestedTitle: String = "") {
         self.media = media
+        self.canSaveMedia = canSaveMedia
+        self.suggestedTitle = suggestedTitle
         controlledIndex = nil
         fullScreenRequest = nil
     }
 
-    init(media: [MediaItem], index: Binding<Int>, fullScreenRequest: Binding<Bool>) {
+    init(
+        media: [MediaItem],
+        index: Binding<Int>,
+        fullScreenRequest: Binding<Bool>,
+        canSaveMedia: Bool = true,
+        suggestedTitle: String = ""
+    ) {
         self.media = media
+        self.canSaveMedia = canSaveMedia
+        self.suggestedTitle = suggestedTitle
         self.controlledIndex = index
         self.fullScreenRequest = fullScreenRequest
     }
@@ -70,10 +191,10 @@ struct MediaViewer: View {
             activate(current)
         }
         .sheet(item: $fullScreenVideo) { video in
-            VideoPlayerScreen(url: video.url)
+            VideoPlayerScreen(url: video.url, canSaveMedia: canSaveMedia, suggestedTitle: suggestedTitle)
         }
         .sheet(item: $fullScreenPhoto) { page in
-            PhotoViewerScreen(media: media, startAt: page.index)
+            PhotoViewerScreen(media: media, startAt: page.index, canSaveMedia: canSaveMedia, suggestedTitle: suggestedTitle)
         }
     }
 
@@ -84,6 +205,9 @@ struct MediaViewer: View {
                 InlineVideoPlayerView(urls: current.allVideoURLs)
                     .id(current.allVideoURLs)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contextMenu {
+                        mediaContextMenu(for: current)
+                    }
             } else {
                 ZStack {
                     RemoteImage(url: current.imageURL, contentMode: .fit)
@@ -93,6 +217,9 @@ struct MediaViewer: View {
                     }
                 }
                 .contentShape(Rectangle())
+                .contextMenu {
+                    mediaContextMenu(for: current)
+                }
                 .overlay(alignment: .topLeading) { badge(for: current) }
                 .overlay(alignment: .topTrailing) { stageIndicator(for: current) }
                 .overlay {
@@ -101,6 +228,58 @@ struct MediaViewer: View {
                     }
                 }
                 .onHover { isHoveringStage = $0 }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mediaContextMenu(for item: MediaItem) -> some View {
+        if !canSaveMedia {
+            Label("作者已设置禁止保存此内容", systemImage: "lock.fill")
+        } else {
+            switch item.kind {
+            case .video:
+                Button {
+                    MediaSaver.saveVideo(urls: item.allVideoURLs, suggestedName: suggestedTitle)
+                } label: {
+                    Label("保存视频…", systemImage: "square.and.arrow.down")
+                }
+                if let cover = item.imageURL {
+                    Button {
+                        MediaSaver.saveImage(url: cover, suggestedName: suggestedTitle)
+                    } label: {
+                        Label("保存视频封面…", systemImage: "photo")
+                    }
+                }
+            case .livePhoto:
+                Button {
+                    MediaSaver.saveImage(url: item.imageURL, suggestedName: suggestedTitle)
+                } label: {
+                    Label("保存图片…", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    MediaSaver.copyImage(url: item.imageURL)
+                } label: {
+                    Label("拷贝图片", systemImage: "doc.on.doc")
+                }
+                if !item.allVideoURLs.isEmpty {
+                    Button {
+                        MediaSaver.saveVideo(urls: item.allVideoURLs, suggestedName: suggestedTitle)
+                    } label: {
+                        Label("保存实况视频…", systemImage: "livephoto")
+                    }
+                }
+            case .image:
+                Button {
+                    MediaSaver.saveImage(url: item.imageURL, suggestedName: suggestedTitle)
+                } label: {
+                    Label("保存图片…", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    MediaSaver.copyImage(url: item.imageURL)
+                } label: {
+                    Label("拷贝图片", systemImage: "doc.on.doc")
+                }
             }
         }
     }
@@ -152,7 +331,7 @@ struct MediaViewer: View {
                 } label: {
                     ZStack {
                         Text("\(index + 1) / \(media.count)")
-                            .font(.caption.monospacedDigit().weight(.medium))
+                            .appFont(.captionBold).monospacedDigit()
                             .opacity(isHoveringIndicator ? 0 : 1)
 
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
@@ -230,7 +409,7 @@ struct MediaViewer: View {
     private func badge(for item: MediaItem) -> some View {
         if item.kind == .livePhoto {
             Label("LIVE", systemImage: "livephoto")
-                .font(.caption2.bold())
+                .appFont(.custom(size: 10.5, bold: true))
                 .foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
                 .padding(.horizontal, 10)
@@ -281,7 +460,7 @@ private struct InlineVideoPlayerView: View {
                         .font(.title)
                         .foregroundStyle(.white.opacity(0.8))
                     Text(loadError)
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.white.opacity(0.8))
                     Button("重试播放") {
                         currentIndex = 0
@@ -437,9 +616,11 @@ struct PlayOnceVideoView: NSViewRepresentable {
     }
 }
 
-/// Modal video player with macOS AVKit controls and Escape to close.
+/// Modal video player with macOS AVKit controls, right-click save, and click-outside/Escape to close.
 struct VideoPlayerScreen: View {
     let url: URL
+    var canSaveMedia: Bool = true
+    var suggestedTitle: String = ""
     @Environment(ShortcutCenter.self) private var shortcuts
     @Environment(\.dismiss) private var dismiss
     @State private var player: AVPlayer?
@@ -448,6 +629,17 @@ struct VideoPlayerScreen: View {
         ZStack(alignment: .topTrailing) {
             VideoPlayer(player: player)
                 .frame(minWidth: 880, idealWidth: 1024, minHeight: 560, idealHeight: 640)
+                .contextMenu {
+                    if canSaveMedia {
+                        Button {
+                            MediaSaver.saveVideo(urls: [url], suggestedName: suggestedTitle)
+                        } label: {
+                            Label("保存视频…", systemImage: "square.and.arrow.down")
+                        }
+                    } else {
+                        Label("作者已设置禁止保存此视频", systemImage: "lock.fill")
+                    }
+                }
 
             Button {
                 dismiss()
@@ -464,6 +656,7 @@ struct VideoPlayerScreen: View {
             .padding(16)
         }
         .background(.black)
+        .dismissSheetOnOutsideClick { dismiss() }
         .onAppear {
             shortcuts.isPaused = true
             let player = makeXHSAVPlayer(url: url)

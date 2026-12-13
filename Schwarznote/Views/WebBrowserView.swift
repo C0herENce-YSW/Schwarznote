@@ -217,7 +217,7 @@ struct PopupBrowserSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text(title)
-                    .font(.headline)
+                    .appFont(.headline)
                 Spacer()
                 Button("关闭", action: close)
                     .liquidGlassButton()
@@ -230,6 +230,7 @@ struct PopupBrowserSheet: View {
             ExistingWebViewContainer(webView: webView)
                 .frame(minWidth: 560, idealWidth: 680, minHeight: 620, idealHeight: 700)
         }
+        .dismissSheetOnOutsideClick(close)
     }
 }
 

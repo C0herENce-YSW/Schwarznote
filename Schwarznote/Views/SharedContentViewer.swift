@@ -66,6 +66,7 @@ struct SharedContentViewer: View {
             )
         }
         .frame(minWidth: 940, idealWidth: 1080, minHeight: 660, idealHeight: 740)
+        .dismissSheetOnOutsideClick { dismiss() }
         .task(id: currentID) { await loadNote() }
         .onAppear { shortcuts.handler = handleShortcut }
         .onDisappear { shortcuts.handler = nil }
@@ -196,14 +197,14 @@ struct SharedContentViewer: View {
                 HStack(spacing: 10) {
                     AvatarView(author: detail.author, size: 36)
                     Text(detail.author.nickname)
-                        .font(.headline)
+                        .appFont(.headline)
                 }
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         if !detail.title.isEmpty {
                             Text(detail.title)
-                                .font(.title3.bold())
+                                .appFont(.title3Bold)
                                 .textSelection(.enabled)
                         }
                         if !detail.rawText.isEmpty || !detail.tags.isEmpty {
@@ -226,7 +227,7 @@ struct SharedContentViewer: View {
                                     }
                                 }
                             }
-                            .font(.body)
+                            .appFont(.body)
                             .foregroundStyle(.secondary)
                             .lineSpacing(4)
                         }
@@ -269,11 +270,11 @@ struct SharedContentViewer: View {
                     .liquidGlassButton()
                     .controlSize(.small)
                 }
-                .font(.callout)
+                .appFont(.callout)
 
                 if let keys = shortcutSummary {
                     Text(keys)
-                        .font(.caption2)
+                        .appFont(.caption2)
                         .foregroundStyle(.tertiary)
                 }
             }
@@ -297,7 +298,7 @@ struct SharedContentViewer: View {
                 .frame(maxWidth: 480, maxHeight: 360)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             Text(card.title.isEmpty ? "[卡片]" : card.title)
-                .font(.title3)
+                .appFont(.custom(size: 17, bold: false))
                 .foregroundStyle(.white)
             if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -329,16 +330,16 @@ struct SharedContentViewer: View {
             let message = items[index]
             HStack(spacing: 14) {
                 Text(model.isMine(message) ? "你分享的" : "\(model.chat.user.nickname) 分享的")
-                    .font(.headline)
+                    .appFont(.headline)
                 if let time = message.time {
                     Text(time, format: .dateTime.month().day().hour().minute())
-                        .font(.callout)
+                        .appFont(.callout)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
 
                 Text("\(index + 1) / \(items.count)")
-                    .font(.callout.monospacedDigit())
+                    .appFont(.callout).monospacedDigit()
                     .foregroundStyle(.secondary)
 
                 GlassContainer(spacing: 6) {
@@ -385,7 +386,7 @@ struct SharedContentViewer: View {
     private var toastView: some View {
         if let toast {
             Text(toast)
-                .font(.callout)
+                .appFont(.callout)
                 .foregroundStyle(.white)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 8)

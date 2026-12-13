@@ -227,12 +227,16 @@ enum AppBackgroundPreset: String, CaseIterable, Identifiable, Sendable {
 
 @Observable
 final class AppearanceSettings {
+    static let fontScaleRange: ClosedRange<Double> = 0.78...1.38
+    static let defaultFontScale: Double = 1.0
+
     private enum Key {
         static let preset = "appBackgroundPreset"
         static let customR = "appBackgroundCustomR"
         static let customG = "appBackgroundCustomG"
         static let customB = "appBackgroundCustomB"
         static let fontPreset = "appFontPreset"
+        static let fontScale = "appFontScale"
     }
 
     var preset: AppBackgroundPreset {
@@ -241,6 +245,18 @@ final class AppearanceSettings {
 
     var fontPreset: AppFontPreset {
         didSet { UserDefaults.standard.set(fontPreset.rawValue, forKey: Key.fontPreset) }
+    }
+
+    /// Stepless continuous global font size multiplier (0.78× ... 1.38×).
+    var fontScale: Double {
+        didSet {
+            let clamped = min(max(fontScale, Self.fontScaleRange.lowerBound), Self.fontScaleRange.upperBound)
+            if clamped != fontScale {
+                fontScale = clamped
+                return
+            }
+            UserDefaults.standard.set(clamped, forKey: Key.fontScale)
+        }
     }
 
     var customRed: Double
@@ -261,6 +277,13 @@ final class AppearanceSettings {
             fontPreset = .ios7Thin
         }
 
+        if defaults.object(forKey: Key.fontScale) != nil {
+            let savedScale = defaults.double(forKey: Key.fontScale)
+            fontScale = min(max(savedScale, Self.fontScaleRange.lowerBound), Self.fontScaleRange.upperBound)
+        } else {
+            fontScale = Self.defaultFontScale
+        }
+
         if defaults.object(forKey: Key.customR) != nil {
             customRed = defaults.double(forKey: Key.customR)
             customGreen = defaults.double(forKey: Key.customG)
@@ -273,12 +296,12 @@ final class AppearanceSettings {
     }
 
     func font(size: CGFloat, bold: Bool = false) -> Font {
-        fontPreset.font(size: size, bold: bold)
+        fontPreset.font(size: size * CGFloat(fontScale), bold: bold)
     }
 
     func font(_ style: AppTextStyle) -> Font {
         let spec = style.spec
-        return fontPreset.font(size: spec.size, bold: spec.bold)
+        return fontPreset.font(size: spec.size * CGFloat(fontScale), bold: spec.bold)
     }
 
     var customColor: Color {

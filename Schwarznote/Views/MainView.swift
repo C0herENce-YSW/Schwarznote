@@ -19,19 +19,19 @@ struct MainView: View {
 
         var title: String {
             switch self {
-            case .explore: "发现"
+            case .explore: "主页"
             case .live: "直播"
             case .messages: "消息"
             case .publish: "发布"
-            case .search: "发现"
+            case .search: "主页"
             case .settings: "设置"
-            case .me: "账号"
+            case .me: "我"
             }
         }
 
         var systemImage: String {
             switch self {
-            case .explore: "sparkles"
+            case .explore: "house"
             case .live: "dot.radiowaves.left.and.right"
             case .messages: "bubble.left.and.bubble.right"
             case .publish: "square.and.pencil"
@@ -40,8 +40,6 @@ struct MainView: View {
             case .me: "person.crop.circle"
             }
         }
-
-        static let horizontalTabs: [TabID] = [.explore, .live, .messages, .publish]
     }
 
     @Environment(AuthModel.self) private var auth
@@ -49,17 +47,36 @@ struct MainView: View {
     @Environment(AppearanceSettings.self) private var appearance
     /// Pages are created on first visit and then kept so each preserves scroll position and state.
     @State private var visited: Set<TabID> = []
+    /// Remembers whether the left 主页/直播 group last showed 主页 or 直播.
+    @State private var lastHomeTab: TabID = .explore
+    @State private var showingHomeMenu = false
+    @State private var isSearchExpanded = false
     @FocusState private var topSearchFocused: Bool
+
+    private var isHomeGroupActive: Bool {
+        navigation.selection == .explore || navigation.selection == .live
+    }
+
+    private var activeHomeTab: TabID {
+        isHomeGroupActive ? navigation.selection : lastHomeTab
+    }
+
+    private var hasActiveSearchText: Bool {
+        if navigation.selection == .live {
+            return !navigation.liveSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return !navigation.exploreSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         SecondaryPageContainer(isShowingDetail: navigation.showingAccountPage, hidesTopBar: false) {
-            VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                pages
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+
                 if !navigation.isInSecondaryPage {
                     topNavigationBar
                 }
-
-                pages
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(appearance.backgroundColor.ignoresSafeArea())
@@ -80,205 +97,299 @@ struct MainView: View {
                 visited.insert(.explore)
             } else {
                 visited.insert(tab)
+                if tab == .explore || tab == .live {
+                    lastHomeTab = tab
+                }
             }
         }
         .onChange(of: navigation.focusSearchNonce) { _, _ in
-            if !navigation.showingAccountPage && !navigation.isInSecondaryPage
-                && (navigation.selection == .explore || navigation.selection == .live)
-            {
+            guard !navigation.showingAccountPage && !navigation.isInSecondaryPage else { return }
+            if navigation.selection != .explore && navigation.selection != .live {
+                navigation.selection = .explore
+            }
+            withAnimation(.snappy(duration: 0.24)) {
+                isSearchExpanded = true
+            }
+            DispatchQueue.main.async {
                 topSearchFocused = true
+            }
+        }
+        .onChange(of: topSearchFocused) { _, focused in
+            if !focused && !hasActiveSearchText {
+                withAnimation(.snappy(duration: 0.22)) {
+                    isSearchExpanded = false
+                }
             }
         }
     }
 
-    // MARK: - Single-Row Top Bar (Navigation + Top/Refresh + Stretched Search + Account)
+    private var isSearchActive: Bool {
+        isSearchExpanded || hasActiveSearchText
+    }
+
+    // MARK: - Progressive-Blur Floating Top Header
+    // Single centered group: 主页▾ · 消息 · 发布 · 搜索(inline expandable) · 我
 
     private var topNavigationBar: some View {
         @Bindable var navigation = navigation
         let accent = Color(nsColor: .controlAccentColor)
 
-        return HStack(spacing: 8) {
-            // 1. Far-left: horizontal Liquid Glass navigation tabs (发现 / 直播 / 消息 / 发布)
-            GlassContainer(spacing: 4) {
-                HStack(spacing: 4) {
-                    ForEach(TabID.horizontalTabs) { tab in
-                        let isSelected = navigation.selection == tab
-                        Button {
-                            withAnimation(.snappy(duration: 0.2)) {
-                                navigation.selection = tab
-                            }
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: tab.systemImage)
-                                    .font(.system(size: 12.5, weight: isSelected ? .semibold : .regular))
-                                Text(tab.title)
-                                    .appFont(.custom(size: 13, bold: isSelected))
-                            }
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
-                            .padding(.horizontal, 10)
-                            .frame(height: 30)
-                            .contentShape(Capsule())
-                            .liquidGlass(
-                                Capsule(),
-                                tint: isSelected ? accent : nil,
-                                interactive: true
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
+        return HStack {
+            Spacer(minLength: 0)
+
+            GlassContainer(spacing: 10) {
+                HStack(spacing: 10) {
+                    homeCollapsibleControl(accent: accent)
+                    centerIconButton(tab: .messages, accent: accent)
+                    centerIconButton(tab: .publish, accent: accent)
+                    expandableSearchControl(navigation: $navigation)
+                    accountIconButton(accent: accent)
                 }
             }
-            .fixedSize(horizontal: true, vertical: false)
+            .animation(.spring(duration: 0.32, bounce: 0.14), value: isSearchActive)
 
-            // Subtle vertical divider separating navigation tabs from scroll-to-top / refresh controls
-            Capsule()
-                .fill(Color.primary.opacity(0.18))
-                .frame(width: 1, height: 18)
-                .padding(.horizontal, 4)
-
-            // 2. Right next to the 4 tabs: circular Scroll-to-Top & Refresh buttons
-            GlassContainer(spacing: 4) {
-                HStack(spacing: 4) {
-                    Button {
-                        navigation.scrollToTopNonce += 1
-                    } label: {
-                        Image(systemName: "arrow.up.to.line")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .frame(width: 30, height: 30)
-                            .contentShape(Circle())
-                            .liquidGlass(Circle(), interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .help("返回顶部")
-
-                    Button {
-                        navigation.refreshNonce += 1
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12.5, weight: .semibold))
-                            .frame(width: 30, height: 30)
-                            .contentShape(Circle())
-                            .liquidGlass(Circle(), interactive: true)
-                    }
-                    .buttonStyle(.plain)
-                    .help("刷新 (⌘R)")
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-
-            // 3. Stretched search bar on 发现 & 直播
-            if navigation.selection == .explore {
-                exploreSearchBar(text: $navigation.exploreSearchText)
-                    .frame(maxWidth: .infinity)
-            } else if navigation.selection == .live {
-                liveSearchBar(text: $navigation.liveSearchText)
-                    .frame(maxWidth: .infinity)
-            } else {
-                Spacer(minLength: 0)
-            }
-
-            // 4. Compact right Account capsule ("我")
-            accountButton(accent: accent)
-                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 6)
-        .padding(.bottom, 6)
+        .padding(.horizontal, 22)
+        .padding(.top, 12)
+        .padding(.bottom, 16)
+        .background(alignment: .top) {
+            ProgressiveBlurHeaderBackground(height: 92)
+                .ignoresSafeArea(.container, edges: .top)
+        }
     }
 
-    private func exploreSearchBar(text: Binding<String>) -> some View {
-        HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-            TextField("", text: text)
-                .textFieldStyle(.plain)
-                .appFont(.callout)
-                .focused($topSearchFocused)
-                .onSubmit {
-                    navigation.exploreSearchSubmitNonce += 1
-                }
-            if !text.wrappedValue.isEmpty {
-                Button {
-                    text.wrappedValue = ""
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
+    // MARK: - Icon-only 主页 ▾ Collapsible Control (dropdown preserves full text: 主页 & 直播)
+
+    private func homeCollapsibleControl(accent: Color) -> some View {
+        let displayed = activeHomeTab
+        let isActive = isHomeGroupActive
+
+        return HStack(spacing: 0) {
+            Button {
+                handleTabTap(displayed)
+            } label: {
+                Image(systemName: displayed.systemImage)
+                    .font(.system(size: 15, weight: isActive ? .semibold : .regular))
+                    .foregroundStyle(isActive ? Color.white : Color.primary)
+                    .frame(width: 36, height: 38)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .help(isActive ? "\(displayed.title)（在顶部时点击刷新；已滚动时返回顶部）" : displayed.title)
+
+            Rectangle()
+                .fill((isActive ? Color.white : Color.primary).opacity(0.2))
+                .frame(width: 0.75, height: 16)
+
+            Button {
+                showingHomeMenu.toggle()
+            } label: {
+                Image(systemName: showingHomeMenu ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(isActive ? Color.white.opacity(0.9) : Color.secondary)
+                    .frame(width: 24, height: 38)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("切换主页 / 直播")
         }
-        .padding(.horizontal, 12)
-        .frame(height: 30)
-        .liquidGlass(Capsule(), interactive: true)
+        .clipShape(Capsule())
+        .liquidGlass(
+            Capsule(),
+            tint: isActive ? accent : nil,
+            interactive: true
+        )
+        .popover(isPresented: $showingHomeMenu, arrowEdge: .bottom) {
+            homeCollapsibleMenu(accent: accent)
+        }
     }
 
-    private func liveSearchBar(text: Binding<String>) -> some View {
-        let trimmed = text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let looksLikeDirectRoom = !trimmed.isEmpty && (
+    private func homeCollapsibleMenu(accent: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            homeMenuOption(tab: .explore, accent: accent)
+            homeMenuOption(tab: .live, accent: accent)
+        }
+        .padding(8)
+        .frame(width: 156)
+    }
+
+    private func homeMenuOption(tab: TabID, accent: Color) -> some View {
+        let isSelected = navigation.selection == tab
+        return Button {
+            showingHomeMenu = false
+            handleTabTap(tab)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: tab.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(width: 18)
+                Text(tab.title)
+                    .appFont(.custom(size: 13, bold: isSelected))
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 11, weight: .bold))
+                }
+            }
+            .foregroundStyle(isSelected ? .white : .primary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(isSelected ? accent : Color.clear)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Center: Icon-only 消息 · 发布 · 我
+
+    private func centerIconButton(tab: TabID, accent: Color) -> some View {
+        let isSelected = navigation.selection == tab
+        return Button {
+            handleTabTap(tab)
+        } label: {
+            Image(systemName: tab.systemImage)
+                .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
+                .foregroundStyle(isSelected ? Color.white : Color.primary)
+                .frame(width: 38, height: 38)
+                .contentShape(Circle())
+                .liquidGlass(
+                    Circle(),
+                    tint: isSelected ? accent : nil,
+                    interactive: true
+                )
+        }
+        .buttonStyle(.plain)
+        .help(isSelected && tab == .messages ? "消息（在顶部时点击刷新；已滚动时返回顶部）" : tab.title)
+    }
+
+    private func accountIconButton(accent: Color) -> some View {
+        let isSelected = navigation.showingAccountPage
+        return Button {
+            navigation.showingAccountPage = true
+        } label: {
+            accountAvatar
+                .frame(width: 38, height: 38)
+                .contentShape(Circle())
+                .liquidGlass(
+                    Circle(),
+                    tint: isSelected ? accent : nil,
+                    interactive: true
+                )
+        }
+        .buttonStyle(.plain)
+        .help(auth.currentUser?.nickname ?? "我的主页")
+    }
+
+    // MARK: - Inline Expandable Search Control (morphs in place, pushing neighboring controls outward)
+
+    private func expandableSearchControl(navigation: Bindable<AppNavigation>) -> some View {
+        let isLive = self.navigation.selection == .live
+        let textBinding = isLive ? navigation.liveSearchText : navigation.exploreSearchText
+        let trimmed = textBinding.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let looksLikeDirectRoom = isLive && !trimmed.isEmpty && (
             trimmed.contains("xiaohongshu.com")
                 || trimmed.contains("xhslink.com")
                 || (trimmed.count >= 6 && trimmed.allSatisfy { $0.isNumber })
         )
 
-        return HStack(spacing: 7) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 12.5))
-                .foregroundStyle(.secondary)
-            TextField("", text: text)
-                .textFieldStyle(.plain)
-                .appFont(.callout)
-                .focused($topSearchFocused)
-                .onSubmit {
-                    navigation.liveSearchSubmitNonce += 1
+        return HStack(spacing: isSearchActive ? 7 : 0) {
+            Button {
+                if !isSearchActive {
+                    if self.navigation.selection != .explore && self.navigation.selection != .live {
+                        self.navigation.selection = .explore
+                    }
+                    withAnimation(.spring(duration: 0.32, bounce: 0.14)) {
+                        isSearchExpanded = true
+                    }
+                    DispatchQueue.main.async {
+                        topSearchFocused = true
+                    }
+                } else {
+                    topSearchFocused = true
                 }
-            if looksLikeDirectRoom {
-                Button("进入") {
-                    navigation.liveSearchSubmitNonce += 1
-                }
-                .liquidGlassButton(prominent: true)
-                .controlSize(.mini)
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: isSearchActive ? 13.5 : 15, weight: .medium))
+                    .foregroundStyle(isSearchActive ? .secondary : .primary)
+                    .frame(width: isSearchActive ? 18 : 38, height: 38)
+                    .contentShape(Rectangle())
             }
-            if !text.wrappedValue.isEmpty {
+            .buttonStyle(.plain)
+            .help("搜索 (⌘F)")
+
+            if isSearchActive {
+                TextField("", text: textBinding)
+                    .textFieldStyle(.plain)
+                    .appFont(.callout)
+                    .focused($topSearchFocused)
+                    .onSubmit {
+                        if isLive {
+                            self.navigation.liveSearchSubmitNonce += 1
+                        } else {
+                            self.navigation.exploreSearchSubmitNonce += 1
+                        }
+                    }
+                    .transition(.opacity)
+
+                if looksLikeDirectRoom {
+                    Button("进入") {
+                        self.navigation.liveSearchSubmitNonce += 1
+                    }
+                    .liquidGlassButton(prominent: true)
+                    .controlSize(.mini)
+                    .transition(.opacity)
+                }
+
                 Button {
-                    text.wrappedValue = ""
+                    if !textBinding.wrappedValue.isEmpty {
+                        textBinding.wrappedValue = ""
+                    } else {
+                        topSearchFocused = false
+                        withAnimation(.spring(duration: 0.3, bounce: 0.12)) {
+                            isSearchExpanded = false
+                        }
+                    }
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 13))
+                        .font(.system(size: 13.5))
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .help(textBinding.wrappedValue.isEmpty ? "收起搜索" : "清空搜索")
+                .transition(.opacity)
             }
         }
-        .padding(.horizontal, 12)
-        .frame(height: 30)
+        .padding(.horizontal, isSearchActive ? 12 : 0)
+        .frame(width: isSearchActive ? 260 : 38, height: 38)
+        .clipShape(Capsule())
         .liquidGlass(Capsule(), interactive: true)
     }
 
-    private func accountButton(accent: Color) -> some View {
-        let isSelected = navigation.showingAccountPage
-        return Button {
-            navigation.showingAccountPage = true
-        } label: {
-            HStack(spacing: 5) {
-                accountAvatar
-                Text("我")
-                    .appFont(.custom(size: 13, bold: isSelected))
-                    .foregroundStyle(isSelected ? .white : .primary)
+    private func handleTabTap(_ tab: TabID) {
+        if navigation.selection != tab {
+            withAnimation(.snappy(duration: 0.2)) {
+                navigation.selection = tab
             }
-            .padding(.leading, 4)
-            .padding(.trailing, 10)
-            .frame(height: 30)
-            .contentShape(Capsule())
-            .liquidGlass(
-                Capsule(),
-                tint: isSelected ? accent : nil,
-                interactive: true
-            )
+            return
         }
-        .buttonStyle(.plain)
-        .help(auth.currentUser?.nickname ?? "我的账号主页")
+
+        let isAtTop: Bool = switch tab {
+        case .explore: navigation.isExploreAtTop
+        case .live: navigation.isLiveAtTop
+        case .messages: navigation.isMessagesAtTop
+        default: true
+        }
+
+        if isAtTop {
+            navigation.refreshNonce += 1
+        } else {
+            navigation.scrollToTopNonce += 1
+        }
     }
 
     @ViewBuilder
@@ -287,13 +398,12 @@ struct MainView: View {
             AvatarView(
                 author: Author(id: user.userId ?? "", nickname: user.nickname ?? "我",
                                avatarURL: URL(webImage: user.avatarURL)),
-                size: 22
+                size: 28
             )
         } else {
-            Image(systemName: "person.crop.circle.fill")
-                .resizable()
-                .frame(width: 22, height: 22)
-                .foregroundStyle(.secondary)
+            Image(systemName: "person.crop.circle")
+                .font(.system(size: 17, weight: .regular))
+                .foregroundStyle(.primary)
         }
     }
 

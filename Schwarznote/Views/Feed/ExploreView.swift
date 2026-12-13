@@ -14,6 +14,7 @@ struct ExploreView: View {
     @Environment(AuthModel.self) private var auth
     @Environment(AppNavigation.self) private var navigation
     @Environment(ShortcutCenter.self) private var shortcuts
+    @Environment(PrivacySettings.self) private var privacy
     @State private var feed = Pager<Note>()
     @State private var searchModel = SearchModel()
     @State private var selectedNote: Note?
@@ -33,27 +34,64 @@ struct ExploreView: View {
     var body: some View {
         SecondaryPageContainer(item: selectedNote) {
             ScrollViewReader { scroll in
-                VStack(spacing: 0) {
-                    if isSearching && !searchModel.suggestions.isEmpty {
-                        searchSuggestionsBar
-                    }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        Color.clear
+                            .frame(height: 0)
+                            .id(ScrollTop.id)
 
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            Color.clear
-                                .frame(height: 0)
-                                .id(ScrollTop.id)
-
-                            if isSearching {
-                                searchResultsSection
-                            } else {
-                                exploreFeedSection
-                            }
+                        if isSearching && !searchModel.suggestions.isEmpty {
+                            searchSuggestionsBar
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 20)
-                        .padding(.top, 6)
+
+                        if isSearching {
+                            searchResultsSection
+                        } else {
+                            exploreFeedSection
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
+                    .padding(.top, 70)
+                }
+                .trackScrollAtTop { atTop in
+                    navigation.isExploreAtTop = atTop
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    GlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button {
+                                withAnimation(.snappy(duration: 0.28)) {
+                                    scroll.scrollTo(ScrollTop.id, anchor: .top)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.up.to.line")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 38, height: 38)
+                                    .contentShape(Circle())
+                                    .liquidGlass(Circle(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help("返回顶部")
+
+                            Button {
+                                if isSearching {
+                                    searchRefreshNonce += 1
+                                } else {
+                                    refreshNonce += 1
+                                }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 38, height: 38)
+                                    .contentShape(Circle())
+                                    .liquidGlass(Circle(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help(isSearching ? "刷新搜索结果 (⌘R)" : "刷新发现页 (⌘R)")
+                        }
+                    }
+                    .padding(22)
                 }
                 .background {
                     if isActive && selectedNote == nil {
@@ -153,27 +191,32 @@ struct ExploreView: View {
     // MARK: - Search Suggestions
 
     private var searchSuggestionsBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassContainer(spacing: 8) {
-                HStack(spacing: 8) {
-                    ForEach(searchModel.suggestions.prefix(8), id: \.self) { word in
-                        Button {
-                            navigation.exploreSearchText = word
-                        } label: {
-                            Text(word)
-                                .appFont(.caption)
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .contentShape(Capsule())
-                                .liquidGlass(Capsule(), interactive: true)
+        HStack {
+            Spacer(minLength: 0)
+            ScrollView(.horizontal, showsIndicators: false) {
+                GlassContainer(spacing: 8) {
+                    HStack(spacing: 8) {
+                        ForEach(searchModel.suggestions.prefix(8), id: \.self) { word in
+                            Button {
+                                navigation.exploreSearchText = word
+                            } label: {
+                                Text(word)
+                                    .appFont(.caption)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .contentShape(Capsule())
+                                    .liquidGlass(Capsule(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
                         }
-                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.vertical, 2)
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 4)
+            .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity)
     }
 
     // MARK: - Explore Feed
@@ -185,7 +228,7 @@ struct ExploreView: View {
         }
 
         LazyVGrid(columns: noteColumns, spacing: 20) {
-            ForEach(feed.items) { note in
+            ForEach(feed.items.filter { !privacy.shouldHide(note: $0) }) { note in
                 NoteCard(
                     note: note,
                     onOpen: {
@@ -210,6 +253,7 @@ struct ExploreView: View {
     @ViewBuilder
     private var searchResultsSection: some View {
         HStack(spacing: 14) {
+            Spacer(minLength: 0)
             ChipBar(items: SearchScope.allCases, title: \.title, selection: $searchModel.scope)
                 .fixedSize(horizontal: true, vertical: false)
             if searchModel.scope == .notes {
@@ -220,8 +264,9 @@ struct ExploreView: View {
                 ChipBar(items: SearchNoteType.allCases, title: \.title, selection: $searchModel.noteType)
                     .fixedSize(horizontal: true, vertical: false)
             }
-            Spacer()
+            Spacer(minLength: 0)
         }
+        .frame(maxWidth: .infinity)
 
         switch searchModel.scope {
         case .notes:
@@ -235,7 +280,7 @@ struct ExploreView: View {
             }
 
             LazyVGrid(columns: noteColumns, spacing: 20) {
-                ForEach(pager.items) { note in
+                ForEach(pager.items.filter { !privacy.shouldHide(note: $0) }) { note in
                     NoteCard(
                         note: note,
                         onOpen: {
@@ -383,7 +428,7 @@ struct ChipBar<Item: Hashable>: View {
                             selection = item
                         } label: {
                             Text(title(item))
-                                .font(.callout)
+                                .appFont(.callout)
                                 .fontWeight(item == selection ? .semibold : .regular)
                         }
                         .buttonStyle(ChipStyle(isSelected: item == selection))

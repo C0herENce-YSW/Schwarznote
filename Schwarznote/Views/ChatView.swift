@@ -16,6 +16,8 @@ struct ChatView: View {
     @Environment(AppearanceSettings.self) private var appearance
     @State private var model: ChatModel?
     @State private var viewing: ChatMessage?
+    @State private var openingQuotedNote: QuotedNoteTarget?
+    @State private var viewingQuotedImage: URL?
     @State private var playingVideo: PlayableVideo?
     @State private var draft = ""
     @State private var showingEmojiPicker = false
@@ -43,7 +45,7 @@ struct ChatView: View {
                     .background(Color(nsColor: .controlAccentColor).opacity(0.08))
                     .overlay {
                         Label("松开发送图片或视频", systemImage: "paperplane.fill")
-                            .font(.headline)
+                            .appFont(.headline)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 10)
                             .liquidGlass(Capsule())
@@ -68,8 +70,60 @@ struct ChatView: View {
                 SharedContentViewer(model: model, startAt: message.id)
             }
         }
+        .sheet(item: $openingQuotedNote) { target in
+            NoteDetailView(
+                note: target.note,
+                xsecSource: target.xsecSource,
+                highlightedCommentID: target.highlightedCommentID,
+                highlightedCommentHint: target.highlightedCommentHint,
+                onBack: { openingQuotedNote = nil }
+            )
+            .frame(minWidth: 920, idealWidth: 1080, minHeight: 620, idealHeight: 740)
+            .dismissSheetOnOutsideClick { openingQuotedNote = nil }
+        }
+        .sheet(item: Binding(
+            get: { viewingQuotedImage.map(QuotedImageItem.init) },
+            set: { if $0 == nil { viewingQuotedImage = nil } }
+        )) { item in
+            ZStack(alignment: .topTrailing) {
+                Color.black.ignoresSafeArea()
+                RemoteImage(url: item.url, contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(24)
+                    .contextMenu {
+                        Button {
+                            MediaSaver.saveImage(url: item.url, suggestedName: chat.user.nickname)
+                        } label: {
+                            Label("保存图片…", systemImage: "square.and.arrow.down")
+                        }
+                        Button {
+                            MediaSaver.copyImage(url: item.url)
+                        } label: {
+                            Label("拷贝图片", systemImage: "doc.on.doc")
+                        }
+                    }
+                Button {
+                    viewingQuotedImage = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                        .liquidGlass(Circle(), tint: Color.black.opacity(0.45), interactive: true)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut(.cancelAction)
+                .padding(18)
+            }
+            .frame(minWidth: 720, idealWidth: 900, minHeight: 540, idealHeight: 680)
+            .dismissSheetOnOutsideClick { viewingQuotedImage = nil }
+        }
         .sheet(item: $playingVideo) { video in
             VideoPlayerScreen(url: video.url)
+        }
+        .onDisappear {
+            VoiceAudioPlayer.shared.stop()
         }
     }
 
@@ -88,7 +142,7 @@ struct ChatView: View {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
                     Text("正在发送…")
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -116,7 +170,7 @@ struct ChatView: View {
                             .padding(.vertical, 8)
                     } else if model.reachedStart {
                         Text("没有更早的消息了")
-                            .font(.caption)
+                            .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .padding(.vertical, 6)
                     } else {
@@ -124,27 +178,71 @@ struct ChatView: View {
                             Task { await model.loadEarlier() }
                         }
                         .buttonStyle(.link)
-                        .font(.caption)
+                        .appFont(.caption)
                         .padding(.vertical, 6)
                     }
 
                     ForEach(Array(model.messages.enumerated()), id: \.element.id) { index, message in
                         if let time = message.time, showsTime(at: index, in: model.messages) {
                             Text(time, format: .dateTime.month().day().hour().minute())
-                                .font(.caption2)
+                                .appFont(.caption2)
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 8)
                         }
-                        MessageBubble(message: message, isMine: model.isMine(message), author: chat.user) {
-                            switch message.content {
-                            case .video(_, let videoURL):
-                                if let videoURL { playingVideo = PlayableVideo(url: videoURL) }
-                            case .image, .card:
-                                viewing = message
-                            default:
-                                break
+                        let resolvedQuote = resolveQuote(for: message, in: model)
+                        MessageBubble(
+                            message: message,
+                            quoted: resolvedQuote,
+                            isMine: model.isMine(message),
+                            author: chat.user,
+                            open: {
+                                switch message.content {
+                                case .video(_, let videoURL):
+                                    if let videoURL { playingVideo = PlayableVideo(url: videoURL) }
+                                case .voice(let url, _, _):
+                                    if let url { VoiceAudioPlayer.shared.toggle(id: "dm-\(message.id)", url: url) }
+                                case .image:
+                                    viewing = message
+                                case .card(let card):
+                                    if let link = card.note {
+                                        let placeholder = Note(
+                                            id: link.id,
+                                            xsecToken: link.xsecToken,
+                                            title: card.title,
+                                            author: Author(id: "", nickname: chat.user.nickname, avatarURL: nil),
+                                            coverURL: card.imageURL
+                                        )
+                                        openingQuotedNote = QuotedNoteTarget(
+                                            note: placeholder,
+                                            xsecSource: link.xsecSource
+                                        )
+                                    } else {
+                                        viewing = message
+                                    }
+                                case .sharedComment(let card):
+                                    if let link = card.note {
+                                        let placeholder = Note(
+                                            id: link.id,
+                                            xsecToken: link.xsecToken,
+                                            title: card.noteTitle,
+                                            author: Author(id: "", nickname: card.authorName, avatarURL: nil),
+                                            coverURL: card.noteCoverURL
+                                        )
+                                        openingQuotedNote = QuotedNoteTarget(
+                                            note: placeholder,
+                                            xsecSource: link.xsecSource,
+                                            highlightedCommentID: card.commentID,
+                                            highlightedCommentHint: card.commentText.isEmpty ? nil : card.commentText
+                                        )
+                                    }
+                                default:
+                                    break
+                                }
+                            },
+                            openQuote: { quote in
+                                handleOpenQuote(quote, in: model)
                             }
-                        }
+                        )
                         .onAppear {
                             if index == 0 { Task { await model.loadEarlier() } }
                         }
@@ -167,7 +265,7 @@ struct ChatView: View {
                         .font(.caption)
                         .foregroundStyle(.orange)
                     Text(err)
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.orange)
                         .lineLimit(2)
                     Spacer()
@@ -324,19 +422,106 @@ struct ChatView: View {
         guard index > 0, let time = messages[index].time, let previous = messages[index - 1].time else { return true }
         return time.timeIntervalSince(previous) > 5 * 60
     }
+
+    private func resolveQuote(for message: ChatMessage, in model: ChatModel) -> QuotedMessage? {
+        if let inline = message.quoted {
+            return inline
+        }
+        if let refID = message.refID, !refID.isEmpty,
+           let target = model.messages.first(where: { $0.id == refID })
+        {
+            let name = model.isMine(target) ? (auth.currentUser?.nickname ?? "我") : chat.user.nickname
+            return QuotedMessage(
+                id: target.id,
+                senderID: target.senderID,
+                senderName: name,
+                content: target.content,
+                revoked: false
+            )
+        }
+        return nil
+    }
+
+    private func handleOpenQuote(_ quote: QuotedMessage, in model: ChatModel) {
+        guard !quote.revoked else { return }
+        switch quote.content {
+        case .card(let card):
+            if let link = card.note {
+                let placeholderNote = Note(
+                    id: link.id,
+                    xsecToken: link.xsecToken,
+                    title: card.title,
+                    author: Author(id: "", nickname: quote.senderName, avatarURL: nil),
+                    coverURL: card.imageURL
+                )
+                openingQuotedNote = QuotedNoteTarget(note: placeholderNote, xsecSource: link.xsecSource)
+            } else if !quote.id.isEmpty, let existing = model.messages.first(where: { $0.id == quote.id }), existing.content.isShared {
+                viewing = existing
+            }
+        case .sharedComment(let card):
+            if let link = card.note {
+                let placeholderNote = Note(
+                    id: link.id,
+                    xsecToken: link.xsecToken,
+                    title: card.noteTitle,
+                    author: Author(id: "", nickname: card.authorName, avatarURL: nil),
+                    coverURL: card.noteCoverURL
+                )
+                openingQuotedNote = QuotedNoteTarget(
+                    note: placeholderNote,
+                    xsecSource: link.xsecSource,
+                    highlightedCommentID: card.commentID,
+                    highlightedCommentHint: card.commentText.isEmpty ? nil : card.commentText
+                )
+            }
+        case .image(let url):
+            if !quote.id.isEmpty, let existing = model.messages.first(where: { $0.id == quote.id }), existing.content.isShared {
+                viewing = existing
+            } else if let url {
+                viewingQuotedImage = url
+            }
+        case .video(_, let videoURL):
+            if let videoURL {
+                playingVideo = PlayableVideo(url: videoURL)
+            }
+        case .voice(let url, _, _):
+            if let url {
+                VoiceAudioPlayer.shared.toggle(id: "dm-quote-\(quote.id)", url: url)
+            }
+        default:
+            break
+        }
+    }
+}
+
+private struct QuotedNoteTarget: Identifiable {
+    let note: Note
+    let xsecSource: String
+    var highlightedCommentID: String? = nil
+    var highlightedCommentHint: String? = nil
+    var id: String { "\(note.id)-\(highlightedCommentID ?? "")" }
+}
+
+private struct QuotedImageItem: Identifiable {
+    let url: URL
+    var id: String { url.absoluteString }
 }
 
 /// One message, on the right for messages the signed-in user sent.
-/// Renders official Xiaohongshu inline emojis, images, videos, and shared note cards.
+/// Renders official Xiaohongshu inline emojis, images, videos, shared note cards,
+/// and clickable quoted / replied-to notes & messages (`ref_message`).
 struct MessageBubble: View {
     let message: ChatMessage
+    let quoted: QuotedMessage?
     let isMine: Bool
     let author: Author
     let open: () -> Void
+    let openQuote: (QuotedMessage) -> Void
 
     private var isInteractive: Bool {
         switch message.content {
-        case .image, .card, .video: true
+        case .image, .card, .sharedComment, .video: true
+        case .voice(let url, _, _): url != nil
         default: false
         }
     }
@@ -344,7 +529,7 @@ struct MessageBubble: View {
     var body: some View {
         if case .hint(let text) = message.content {
             Text(text)
-                .font(.caption)
+                .appFont(.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 4)
@@ -356,18 +541,260 @@ struct MessageBubble: View {
                     AvatarView(author: author, size: 32)
                 }
 
-                if isInteractive {
-                    Button(action: open) {
-                        bubbleContent
-                            .modifier(BubbleLook(isMine: isMine, interactive: true))
+                VStack(alignment: isMine ? .trailing : .leading, spacing: 6) {
+                    if let quoted {
+                        quotedReplyView(quoted)
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    bubbleContent
-                        .modifier(BubbleLook(isMine: isMine, interactive: false))
+
+                    if isInteractive {
+                        Button(action: open) {
+                            bubbleContent
+                                .modifier(BubbleLook(isMine: isMine, interactive: true))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        bubbleContent
+                            .modifier(BubbleLook(isMine: isMine, interactive: false))
+                    }
                 }
 
                 if !isMine { Spacer(minLength: 90) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func quotedReplyView(_ quote: QuotedMessage) -> some View {
+        if quote.revoked {
+            HStack(spacing: 6) {
+                Capsule()
+                    .fill(Color.secondary.opacity(0.45))
+                    .frame(width: 2.5, height: 14)
+                Text("引用的消息已撤回")
+                    .appFont(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(Color.primary.opacity(0.05))
+            )
+        } else {
+            switch quote.content {
+            case .card(let card):
+                Button {
+                    openQuote(quote)
+                } label: {
+                    HStack(spacing: 9) {
+                        if let imageURL = card.imageURL {
+                            CachedAsyncImage(url: imageURL, maxPixelSize: 120, contentMode: .fill) {
+                                Color.secondary.opacity(0.15)
+                            }
+                            .frame(width: 38, height: 38)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        } else {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.accentColor.opacity(0.14))
+                                .frame(width: 38, height: 38)
+                                .overlay {
+                                    Image(systemName: "doc.richtext")
+                                        .font(.caption)
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                        }
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(quote.senderName.isEmpty ? "回复笔记" : "回复 \(quote.senderName) 的笔记")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(card.title.isEmpty ? "分享的笔记" : card.title)
+                                .appFont(.custom(size: 12, bold: true))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
+
+                        if card.note != nil {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                                .padding(.leading, 2)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: 300, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.primary.opacity(0.055))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("点击查看回复的笔记")
+
+            case .sharedComment(let card):
+                Button {
+                    openQuote(quote)
+                } label: {
+                    HStack(spacing: 9) {
+                        if let imageURL = card.noteCoverURL ?? card.commentImageURL {
+                            CachedAsyncImage(url: imageURL, maxPixelSize: 120, contentMode: .fill) {
+                                Color.secondary.opacity(0.15)
+                            }
+                            .frame(width: 38, height: 38)
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(card.authorName.isEmpty ? "回复分享的评论" : "回复 @\(card.authorName) 的评论")
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                            Text(card.commentText.isEmpty ? card.noteTitle : card.commentText)
+                                .appFont(.custom(size: 12, bold: true))
+                                .foregroundStyle(.primary)
+                                .lineLimit(2)
+                        }
+                        if card.note != nil {
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: 300, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.primary.opacity(0.055))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.09), lineWidth: 0.75)
+                            )
+                    )
+                }
+                .buttonStyle(.plain)
+
+            case .image(let url):
+                Button {
+                    openQuote(quote)
+                } label: {
+                    HStack(spacing: 8) {
+                        if let url {
+                            CachedAsyncImage(url: url, maxPixelSize: 100, contentMode: .fill) {
+                                Color.secondary.opacity(0.15)
+                            }
+                            .frame(width: 34, height: 34)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        Text(quote.senderName.isEmpty ? "回复了一张图片" : "回复 \(quote.senderName)：[图片]")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
+                }
+                .buttonStyle(.plain)
+
+            case .video(let coverURL, _):
+                Button {
+                    openQuote(quote)
+                } label: {
+                    HStack(spacing: 8) {
+                        if let coverURL {
+                            CachedAsyncImage(url: coverURL, maxPixelSize: 100, contentMode: .fill) {
+                                Color.secondary.opacity(0.15)
+                            }
+                            .frame(width: 34, height: 34)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        Text(quote.senderName.isEmpty ? "回复了一段视频" : "回复 \(quote.senderName)：[视频]")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
+                }
+                .buttonStyle(.plain)
+
+            case .text(let text):
+                HStack(alignment: .top, spacing: 7) {
+                    Capsule()
+                        .fill(Color.secondary.opacity(0.45))
+                        .frame(width: 2.5)
+                        .frame(minHeight: 14)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if !quote.senderName.isEmpty {
+                            Text(quote.senderName)
+                                .appFont(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        RichNoteText(rawText: text, emojiSize: 14, onOpenLink: { _ in })
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .frame(maxWidth: 300, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+
+            case .voice(_, let durationMs, _):
+                Button {
+                    openQuote(quote)
+                } label: {
+                    HStack(spacing: 6) {
+                        Capsule()
+                            .fill(Color.accentColor.opacity(0.6))
+                            .frame(width: 2.5, height: 14)
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        let label = durationMs > 0 ? "[语音] \(VoiceDurationFormatter.label(durationMs: durationMs))" : "[语音]"
+                        Text(quote.senderName.isEmpty ? label : "\(quote.senderName)：\(label)")
+                            .appFont(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.primary.opacity(0.05))
+                    )
+                }
+                .buttonStyle(.plain)
+
+            case .hint(let text), .unsupported(let text):
+                HStack(spacing: 6) {
+                    Capsule()
+                        .fill(Color.secondary.opacity(0.45))
+                        .frame(width: 2.5, height: 14)
+                    Text(quote.senderName.isEmpty ? text : "\(quote.senderName)：\(text)")
+                        .appFont(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
             }
         }
     }
@@ -379,18 +806,32 @@ struct MessageBubble: View {
             RichNoteText(rawText: text, emojiSize: 18, onOpenLink: { _ in })
                 .multilineTextAlignment(.leading)
         case .image(let url):
-            if let url, url.isFileURL, let nsImage = NSImage(contentsOf: url) {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 260, maxHeight: 260)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            } else {
-                RemoteImage(url: url, contentMode: .fit)
-                    .frame(maxWidth: 260, maxHeight: 260)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            Group {
+                if let url, url.isFileURL, let nsImage = NSImage(contentsOf: url) {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 260, maxHeight: 260)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                } else {
+                    RemoteImage(url: url, contentMode: .fit)
+                        .frame(maxWidth: 260, maxHeight: 260)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
             }
-        case .video(let coverURL, _):
+            .contextMenu {
+                Button {
+                    MediaSaver.saveImage(url: url, suggestedName: author.nickname)
+                } label: {
+                    Label("保存图片…", systemImage: "square.and.arrow.down")
+                }
+                Button {
+                    MediaSaver.copyImage(url: url)
+                } label: {
+                    Label("拷贝图片", systemImage: "doc.on.doc")
+                }
+            }
+        case .video(let coverURL, let videoURL):
             ZStack {
                 if let coverURL {
                     RemoteImage(url: coverURL, contentMode: .fill)
@@ -407,6 +848,23 @@ struct MessageBubble: View {
                     .frame(width: 44, height: 44)
                     .liquidGlass(Circle(), tint: Color.black.opacity(0.45))
             }
+            .contextMenu {
+                if let videoURL {
+                    Button {
+                        MediaSaver.saveVideo(urls: [videoURL], suggestedName: author.nickname)
+                    } label: {
+                        Label("保存视频…", systemImage: "square.and.arrow.down")
+                    }
+                }
+            }
+        case .voice(let url, let durationMs, let asrText):
+            ChatVoiceBubbleView(
+                id: "dm-\(message.id)",
+                url: url,
+                durationMs: durationMs,
+                asrText: asrText,
+                isMine: isMine
+            )
         case .card(let card):
             HStack(spacing: 12) {
                 if let imageURL = card.imageURL {
@@ -419,8 +877,66 @@ struct MessageBubble: View {
                         .appFont(.calloutMedium)
                         .lineLimit(2)
                     Text("点击查看分享内容")
-                        .font(.caption2)
+                        .appFont(.caption2)
                         .opacity(0.75)
+                }
+            }
+            .frame(maxWidth: 320, alignment: .leading)
+        case .sharedComment(let card):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 5) {
+                    Image(systemName: "quote.bubble.fill")
+                        .font(.caption2)
+                        .opacity(0.8)
+                    Text(card.authorName.isEmpty ? "分享了一条评论" : "分享 @\(card.authorName) 的评论")
+                        .appFont(.caption)
+                        .opacity(0.82)
+                }
+
+                if !card.commentText.isEmpty {
+                    RichNoteText(rawText: card.commentText, emojiSize: 16, onOpenLink: { _ in })
+                        .appFont(.callout)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(5)
+                }
+
+                if let commentImg = card.commentImageURL {
+                    CachedAsyncImage(url: commentImg, maxPixelSize: 280, contentMode: .fill) {
+                        Color.secondary.opacity(0.15)
+                    }
+                    .frame(maxWidth: 200, maxHeight: 140)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .contextMenu {
+                        Button {
+                            MediaSaver.saveImage(url: commentImg, suggestedName: card.authorName)
+                        } label: {
+                            Label("保存图片…", systemImage: "square.and.arrow.down")
+                        }
+                    }
+                }
+
+                if card.noteCoverURL != nil || !card.noteTitle.isEmpty {
+                    Divider()
+                        .opacity(isMine ? 0.3 : 0.6)
+                    HStack(spacing: 8) {
+                        if let cover = card.noteCoverURL {
+                            CachedAsyncImage(url: cover, maxPixelSize: 120, contentMode: .fill) {
+                                Color.secondary.opacity(0.15)
+                            }
+                            .frame(width: 36, height: 36)
+                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(card.noteTitle.isEmpty ? "查看原笔记" : card.noteTitle)
+                                .appFont(.captionBold)
+                                .lineLimit(2)
+                            if card.note != nil {
+                                Text("点击查看原笔记")
+                                    .appFont(.caption2)
+                                    .opacity(0.72)
+                            }
+                        }
+                    }
                 }
             }
             .frame(maxWidth: 320, alignment: .leading)

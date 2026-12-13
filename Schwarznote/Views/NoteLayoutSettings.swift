@@ -243,7 +243,7 @@ struct NoteLayoutSettingsView: View {
                 .help("返回设置 (Esc)")
 
                 Text("笔记页排版")
-                    .font(.headline)
+                    .appFont(.headline)
 
                 Spacer()
 
@@ -263,7 +263,7 @@ struct NoteLayoutSettingsView: View {
     private var modePickerSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("分屏方式")
-                .font(.headline)
+                .appFont(.headline)
 
             GlassContainer(spacing: 14) {
                 HStack(spacing: 14) {
@@ -282,10 +282,10 @@ struct NoteLayoutSettingsView: View {
 
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(option.title)
-                                        .font(.callout.weight(.semibold))
+                                        .appFont(.calloutMedium)
                                         .foregroundStyle(.primary)
                                     Text(option.subtitle)
-                                        .font(.caption)
+                                        .appFont(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(2)
                                 }
@@ -319,10 +319,10 @@ struct NoteLayoutSettingsView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Text("排版示例预览")
-                    .font(.headline)
+                    .appFont(.headline)
 
                 Text("拖动中间分界线可自由调整两个模块大小")
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
 
                 Spacer()
@@ -330,13 +330,13 @@ struct NoteLayoutSettingsView: View {
                 GlassContainer(spacing: 8) {
                     HStack(spacing: 8) {
                         Text("媒体区 \(mediaPercent)%")
-                            .font(.caption.monospacedDigit().weight(.medium))
+                            .appFont(.captionBold).monospacedDigit()
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .liquidGlass(Capsule())
 
                         Text("文案区 \(textPercent)%")
-                            .font(.caption.monospacedDigit().weight(.medium))
+                            .appFont(.captionBold).monospacedDigit()
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
                             .liquidGlass(Capsule())
@@ -353,8 +353,8 @@ struct NoteLayoutSettingsView: View {
     }
 }
 
-/// Interactive mock of NoteDetailView inside Settings -> 笔记页排版.
-private struct NoteLayoutPreviewCanvas: View {
+/// Interactive mock of NoteDetailView inside Settings -> 通用 -> 外观与排版.
+struct NoteLayoutPreviewCanvas: View {
     @Environment(NoteLayoutSettings.self) private var layout
     @Environment(AppearanceSettings.self) private var appearance
     private let spaceName = "NoteLayoutPreviewSpace"
@@ -433,7 +433,7 @@ private struct NoteLayoutPreviewCanvas: View {
                                 .font(.system(size: 32))
                                 .foregroundStyle(.white.opacity(0.9))
                             Text("图片 / 视频区域")
-                                .font(.caption.weight(.medium))
+                                .appFont(.captionBold)
                                 .foregroundStyle(.white.opacity(0.85))
                         }
                     }
@@ -450,7 +450,7 @@ private struct NoteLayoutPreviewCanvas: View {
         }
         .overlay(alignment: .topTrailing) {
             Text("1 / 4")
-                .font(.caption2.monospacedDigit())
+                .appFont(.caption2).monospacedDigit()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 3)
@@ -478,13 +478,13 @@ private struct NoteLayoutPreviewCanvas: View {
                     }
 
                 Text("小红书博主")
-                    .font(.caption.weight(.semibold))
+                    .appFont(.custom(size: 12, bold: true))
                     .lineLimit(1)
 
                 Spacer()
 
                 Text("关注")
-                    .font(.caption2.weight(.semibold))
+                    .appFont(.custom(size: 11, bold: true))
                     .foregroundStyle(.white)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 3)
@@ -498,10 +498,10 @@ private struct NoteLayoutPreviewCanvas: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("沉浸式笔记详情排版示例")
-                        .font(.callout.bold())
+                        .appFont(.custom(size: 13.5, bold: true))
 
-                    Text("这里展示笔记正文内容、#话题标签 与 @用户提及。拖动中间分界线可以自由调节图片与文案的占比，设置会立即同步到所有笔记详情页。")
-                        .font(.caption)
+                    Text("这里展示笔记正文内容、#话题标签 与 @用户提及。切换背景色调、字体或拖动中间分界线，效果会实时同步到所有笔记详情页。")
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .lineSpacing(3)
 
@@ -510,7 +510,7 @@ private struct NoteLayoutPreviewCanvas: View {
                     HStack(spacing: 6) {
                         HStack(spacing: 4) {
                             Text("说点什么…")
-                                .font(.caption2)
+                                .appFont(.caption2)
                                 .foregroundStyle(.tertiary)
                             Spacer(minLength: 0)
                             Image(systemName: "face.smiling")
@@ -537,16 +537,16 @@ private struct NoteLayoutPreviewCanvas: View {
                             .padding(5)
                             .liquidGlass(Circle())
                     }
-                    .font(.caption2)
+                    .appFont(.caption2)
 
                     Divider()
 
                     VStack(alignment: .leading, spacing: 8) {
                         Text("共 128 条评论")
-                            .font(.caption2.weight(.medium))
+                            .appFont(.custom(size: 11, bold: true))
                             .foregroundStyle(.secondary)
 
-                        mockCommentRow(author: "路人甲", text: "这个排版太舒服了，左右上下都能自己调！")
+                        mockCommentRow(author: "路人甲", text: "这个排版和底色太舒服了，左右上下都能自己调！")
                         mockCommentRow(author: "设计控", text: "液态玻璃的质感配沉浸浏览体验很赞～")
                     }
                 }
@@ -563,10 +563,10 @@ private struct NoteLayoutPreviewCanvas: View {
                 .frame(width: 20, height: 20)
             VStack(alignment: .leading, spacing: 2) {
                 Text(author)
-                    .font(.caption2.weight(.semibold))
+                    .appFont(.custom(size: 11, bold: true))
                     .foregroundStyle(.secondary)
                 Text(text)
-                    .font(.caption2)
+                    .appFont(.caption2)
             }
             Spacer(minLength: 0)
         }

@@ -152,6 +152,26 @@ final class XHSClient {
         return payload.messages.sorted { $0.storeID < $1.storeID }
     }
 
+    /// Official Xiaohongshu stranger filter API: returns the subset of user IDs classified as
+    /// "Messages from people you don't follow" (未关注人 / 已折叠消息).
+    func filterStrangerUserIDs(_ userIDs: [String]) async -> Set<String> {
+        guard !userIDs.isEmpty else { return [] }
+        do {
+            let payload: StrangerFilterPayload = try await post(
+                "/api/im/web/users/filterUser/stranger",
+                body: ["userIds": userIDs]
+            )
+            return Set(payload.strangerUserIDs)
+        } catch {
+            return []
+        }
+    }
+
+    /// Official Xiaohongshu endpoint marking the stranger/folded inbox as entered/read.
+    func markStrangerInboxEntered() async {
+        try? await action("/api/im/v1/messages/stranger/read", body: [:])
+    }
+
     // MARK: - Note detail
 
     /// Full note: text, every image / live photo or the video, and interaction counts.
@@ -168,11 +188,28 @@ final class XHSClient {
         return payload.note
     }
 
-    func comments(noteID: String, xsecToken: String, cursor: String) async throws -> Pager<Comment>.Page {
-        let page: CommentPage = try await get("/api/sns/web/v2/comment/page" + Self.query([
-            "note_id": noteID, "cursor": cursor, "top_comment_id": "",
-            "image_formats": "jpg,webp,avif", "xsec_token": xsecToken,
-        ]))
+    func comments(
+        noteID: String,
+        xsecToken: String,
+        xsecSource: String = "",
+        cursor: String,
+        topCommentID: String = ""
+    ) async throws -> Pager<Comment>.Page {
+        let pinnedID = cursor.isEmpty ? topCommentID : ""
+        let queryString: String
+        if xsecSource.isEmpty {
+            queryString = Self.query([
+                "note_id": noteID, "cursor": cursor, "top_comment_id": pinnedID,
+                "image_formats": "jpg,webp,avif", "xsec_token": xsecToken,
+            ])
+        } else {
+            queryString = Self.query([
+                "note_id": noteID, "cursor": cursor, "top_comment_id": pinnedID,
+                "image_formats": "jpg,webp,avif", "xsec_token": xsecToken,
+                "xsec_source": xsecSource,
+            ])
+        }
+        let page: CommentPage = try await get("/api/sns/web/v2/comment/page" + queryString)
         return .init(items: page.comments, cursor: page.cursor, hasMore: page.hasMore)
     }
 
@@ -245,6 +282,52 @@ final class XHSClient {
         try await get("/api/sns/web/v1/user/otherinfo" + Self.query([
             "target_user_id": id, "xsec_token": xsecToken, "xsec_source": xsecSource,
         ]))
+    }
+
+    /// Fallback lookup for the user's real profile background banner when `otherinfo` omits `banner_info`:
+    /// tries `/api/sns/web/v1/user/selfinfo` first, then inspects the authenticated profile page HTML.
+    func fetchProfileBannerURL(userID: String, isSelf: Bool = true) async -> URL? {
+        if isSelf, let selfProfile: UserProfile = try? await get("/api/sns/web/v1/user/selfinfo"),
+           let url = selfProfile.bannerURL
+        {
+            return url
+        }
+        guard !userID.isEmpty,
+              let pageURL = URL(string: "\(region.webOrigin)/user/profile/\(userID)")
+        else { return nil }
+        var req = URLRequest(url: pageURL)
+        req.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
+        req.setValue(WebPage.userAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue(region.webOrigin + "/", forHTTPHeaderField: "Referer")
+        req.timeoutInterval = 12
+        guard let (data, response) = try? await session.data(for: req),
+              let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode),
+              let html = String(data: data, encoding: .utf8)
+        else { return nil }
+
+        let unescaped = html
+            .replacingOccurrences(of: "\\u002F", with: "/")
+            .replacingOccurrences(of: "\\/", with: "/")
+        let patterns = [
+            #""banner_info"\s*:\s*\{[^}]*"image"\s*:\s*"(https?:[^"]+)"#,
+            #""bannerInfo"\s*:\s*\{[^}]*"image"\s*:\s*"(https?:[^"]+)"#,
+            #""banner"\s*:\s*\{[^}]*"bg_image"\s*:\s*"(https?:[^"]+)"#,
+            #""banner_image"\s*:\s*"(https?:[^"]+)"#,
+            #""(https?://[^"'\\]+/user_banner/[^"'\\]+)"#,
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(in: unescaped, range: NSRange(unescaped.startIndex..., in: unescaped)),
+               match.numberOfRanges > 1,
+               let range = Range(match.range(at: 1), in: unescaped)
+            {
+                let candidate = String(unescaped[range])
+                if let url = URL(webImage: candidate) {
+                    return url
+                }
+            }
+        }
+        return nil
     }
 
     /// The user's posted notes, newest first.
@@ -320,10 +403,82 @@ final class XHSClient {
         return payload.comment
     }
 
+    // MARK: - Privacy & Safety (Real Xiaohongshu Server Endpoints)
+
+    /// `POST /api/redtrust/user/privacy/personalization` — reads real server personalization switches.
+    func fetchPrivacyPersonalization() async throws -> [ServerPrivacyConfig] {
+        let payload: ServerPrivacyConfigsPayload = try await post("/api/redtrust/user/privacy/personalization", body: [:])
+        return payload.configs
+    }
+
+    /// `POST /api/sns/v1/user/privacy/personalization/pc_update` — updates a real server personalization switch.
+    func setPrivacyPersonalization(type: String, enabled: Bool) async throws {
+        try await action(
+            "/api/sns/v1/user/privacy/personalization/pc_update",
+            body: ["type": type, "status": enabled ? 1 : 0]
+        )
+    }
+
+    /// `GET /api/sns/v1/user/privacy/web_auto_translate/info` — reads auto-translate preference.
+    func fetchWebAutoTranslate() async throws -> Bool {
+        let payload: WebAutoTranslatePayload = try await get("/api/sns/v1/user/privacy/web_auto_translate/info")
+        return payload.enabled
+    }
+
+    /// `POST /api/sns/v1/user/privacy/web_auto_translate/set` — updates auto-translate preference.
+    func setWebAutoTranslate(_ enabled: Bool) async throws {
+        try await action("/api/sns/v1/user/privacy/web_auto_translate/set", body: ["flag": enabled])
+    }
+
+    /// `GET /api/sns/web/v2/note/browsing_history/count` — reads cloud note browsing history count.
+    func fetchBrowseHistoryCount() async throws -> Int {
+        let payload: BrowseHistoryCountPayload = try await get(
+            "/api/sns/web/v2/note/browsing_history/count" + Self.query(["content_type": "note"])
+        )
+        return payload.count
+    }
+
+    /// `POST /api/sns/web/v2/note/browsing_history/clear` — clears cloud browsing history ("note" or "live").
+    func clearBrowseHistory(type: String = "note") async throws {
+        try await action("/api/sns/web/v2/note/browsing_history/clear", body: ["type": type])
+    }
+
+    /// `POST / DELETE /api/im/v1/users/blocked-users/{targetId}` — blocks or unblocks a user on Xiaohongshu.
+    func setUserBlocked(_ blocked: Bool, userID: String) async throws {
+        let path = "/api/im/v1/users/blocked-users/\(userID)"
+        if blocked {
+            try await action(path, body: [:])
+        } else {
+            try await deleteAction(path)
+        }
+    }
+
+    /// `POST / DELETE /api/im/v1/users/muted-users/{targetId}` — mutes or unmutes a user's IM messages on Xiaohongshu.
+    func setUserMuted(_ muted: Bool, userID: String) async throws {
+        let path = "/api/im/v1/users/muted-users/\(userID)"
+        if muted {
+            try await action(path, body: [:])
+        } else {
+            try await deleteAction(path)
+        }
+    }
+
     /// POST whose response body we don't need.
     private func action(_ path: String, body: [String: Any]) async throws {
         do {
             let _: IgnoredPayload = try await post(path, body: body)
+        } catch XHSError.emptyData {
+            // Success without data.
+        }
+    }
+
+    /// DELETE whose response body we don't need.
+    private func deleteAction(_ path: String, baseURL: URL? = nil) async throws {
+        let base = baseURL ?? region.apiBaseURL
+        var request = makeRequest(path: path, baseURL: base)
+        request.httpMethod = "DELETE"
+        do {
+            let _: IgnoredPayload = try await send(request, path: path, baseURL: base, body: nil)
         } catch XHSError.emptyData {
             // Success without data.
         }
@@ -363,6 +518,10 @@ final class XHSClient {
         request.setValue(region.webOrigin, forHTTPHeaderField: "Origin")
         request.setValue(region.webOrigin + "/", forHTTPHeaderField: "Referer")
         request.setValue(WebPage.userAgent, forHTTPHeaderField: "User-Agent")
+        if UserDefaults.standard.bool(forKey: "privacy.sendGPC") {
+            request.setValue("1", forHTTPHeaderField: "Sec-GPC")
+            request.setValue("1", forHTTPHeaderField: "DNT")
+        }
         request.timeoutInterval = 15
         return request
     }

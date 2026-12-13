@@ -13,6 +13,7 @@ struct NoteDetailView: View {
     @Environment(ShortcutCenter.self) private var shortcuts
     @Environment(NoteLayoutSettings.self) private var layout
     @Environment(AppearanceSettings.self) private var appearance
+    @Environment(PrivacySettings.self) private var privacy
     @Environment(\.dismiss) private var dismiss
     @State private var model: NoteDetailModel
     @State private var draft = ""
@@ -22,25 +23,37 @@ struct NoteDetailView: View {
     @State private var mediaIndex = 0
     @State private var showsMediaFullScreen = false
     @State private var showingSharePopover = false
+    @State private var sharingComment: Comment?
     @State private var showingEmojiPicker = false
     @State private var showingMentionPicker = false
     @State private var mentionedUsers: [Author] = []
     @State private var copiedFeedback = false
+    @State private var didScrollToHighlighted = false
     @FocusState private var composerFocused: Bool
     private let focusComposerOnOpen: Bool
+    private let highlightedCommentID: String?
+    private let highlightedCommentHint: String?
     private let onBack: (() -> Void)?
 
     /// `xsecSource` says where the note was opened: "pc_feed" for the feed, "pc_user" for a profile.
     init(
         note: Note,
         xsecSource: String = "pc_feed",
+        highlightedCommentID: String? = nil,
+        highlightedCommentHint: String? = nil,
         onBack: (() -> Void)? = nil,
         onLikeChange: ((Bool, String) -> Void)? = nil
     ) {
-        let detailModel = NoteDetailModel(note: note, xsecSource: xsecSource)
+        let detailModel = NoteDetailModel(
+            note: note,
+            xsecSource: xsecSource,
+            topCommentID: highlightedCommentID ?? ""
+        )
         detailModel.onLikeChange = onLikeChange
         _model = State(initialValue: detailModel)
         focusComposerOnOpen = false
+        self.highlightedCommentID = highlightedCommentID
+        self.highlightedCommentHint = highlightedCommentHint
         self.onBack = onBack
     }
 
@@ -48,6 +61,8 @@ struct NoteDetailView: View {
     init(model: NoteDetailModel, focusComposer: Bool, onBack: (() -> Void)? = nil) {
         _model = State(initialValue: model)
         focusComposerOnOpen = focusComposer
+        self.highlightedCommentID = model.topCommentID.isEmpty ? nil : model.topCommentID
+        self.highlightedCommentHint = nil
         self.onBack = onBack
     }
 
@@ -81,8 +96,14 @@ struct NoteDetailView: View {
                 let mediaWidth = available * layout.horizontalMediaRatio
 
                 HStack(spacing: 0) {
-                    MediaViewer(media: media, index: $mediaIndex, fullScreenRequest: $showsMediaFullScreen)
-                        .frame(width: mediaWidth, height: geo.size.height)
+                    MediaViewer(
+                        media: media,
+                        index: $mediaIndex,
+                        fullScreenRequest: $showsMediaFullScreen,
+                        canSaveMedia: model.detail?.canSaveMedia ?? true,
+                        suggestedTitle: model.detail?.title.isEmpty == false ? model.detail!.title : note.title
+                    )
+                    .frame(width: mediaWidth, height: geo.size.height)
 
                     SplitDragDivider(
                         axis: .horizontal,
@@ -101,8 +122,14 @@ struct NoteDetailView: View {
                 let mediaHeight = available * layout.verticalMediaRatio
 
                 VStack(spacing: 0) {
-                    MediaViewer(media: media, index: $mediaIndex, fullScreenRequest: $showsMediaFullScreen)
-                        .frame(width: geo.size.width, height: mediaHeight)
+                    MediaViewer(
+                        media: media,
+                        index: $mediaIndex,
+                        fullScreenRequest: $showsMediaFullScreen,
+                        canSaveMedia: model.detail?.canSaveMedia ?? true,
+                        suggestedTitle: model.detail?.title.isEmpty == false ? model.detail!.title : note.title
+                    )
+                    .frame(width: geo.size.width, height: mediaHeight)
 
                     SplitDragDivider(
                         axis: .vertical,
@@ -157,7 +184,10 @@ struct NoteDetailView: View {
             TopicSearchSheet(query: query)
         }
         .onAppear { shortcuts.handler = handleShortcut }
-        .onDisappear { shortcuts.handler = nil }
+        .onDisappear {
+            shortcuts.handler = nil
+            VoiceAudioPlayer.shared.stop()
+        }
         .alert("操作失败", isPresented: Binding(
             get: { model.actionError != nil },
             set: { if !$0 { model.actionError = nil } }
@@ -175,44 +205,71 @@ struct NoteDetailView: View {
             topBar
             Divider()
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    noteBody
-                    Divider()
-                    interactionSection
-                    Divider()
-                    commentList
+            ScrollViewReader { scroll in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 16) {
+                        noteBody
+                        Divider()
+                        interactionSection
+                        Divider()
+                        commentListItems
+                    }
+                    .padding(20)
                 }
-                .padding(20)
+                .onChange(of: model.comments.items.count) { _, _ in
+                    scrollToHighlightedCommentIfNeeded(using: scroll)
+                }
+                .task(id: model.comments.items.first?.id) {
+                    scrollToHighlightedCommentIfNeeded(using: scroll)
+                }
             }
             .overlay {
-                if showingSharePopover {
+                if showingSharePopover || sharingComment != nil {
                     ZStack(alignment: .center) {
                         Color.black.opacity(0.18)
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 withAnimation(.easeOut(duration: 0.16)) {
                                     showingSharePopover = false
+                                    sharingComment = nil
                                 }
                             }
 
-                        ShareNotePopover(
-                            noteURL: shareURL,
-                            onCopyLink: {
-                                copyToClipboard(shareURL.absoluteString)
-                            },
-                            onDismiss: {
-                                withAnimation(.easeOut(duration: 0.16)) {
-                                    showingSharePopover = false
+                        if let comment = sharingComment {
+                            let url = commentShareURL(for: comment)
+                            ShareNotePopover(
+                                noteURL: url,
+                                sharedComment: (authorName: comment.author.nickname, content: comment.content),
+                                onCopyLink: {
+                                    copyToClipboard("分享 @\(comment.author.nickname) 的评论：「\(comment.content)」\n\(url.absoluteString)")
+                                },
+                                onDismiss: {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        sharingComment = nil
+                                    }
                                 }
-                            }
-                        )
-                        .padding(.horizontal, 20)
-                        .transition(.scale(scale: 0.96).combined(with: .opacity))
+                            )
+                            .padding(.horizontal, 20)
+                            .transition(.scale(scale: 0.96).combined(with: .opacity))
+                        } else {
+                            ShareNotePopover(
+                                noteURL: shareURL,
+                                onCopyLink: {
+                                    copyToClipboard(shareURL.absoluteString)
+                                },
+                                onDismiss: {
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        showingSharePopover = false
+                                    }
+                                }
+                            )
+                            .padding(.horizontal, 20)
+                            .transition(.scale(scale: 0.96).combined(with: .opacity))
+                        }
                     }
                 }
             }
-            .animation(.easeOut(duration: 0.16), value: showingSharePopover)
+            .animation(.easeOut(duration: 0.16), value: showingSharePopover || sharingComment != nil)
         }
         .background(appearance.backgroundColor)
     }
@@ -272,6 +329,9 @@ struct NoteDetailView: View {
             }
 
             if let detail = model.detail {
+                if let audioInfo = detail.audioInfo {
+                    CommentAudioView(id: "note-\(note.id)", audio: audioInfo)
+                }
                 if !detail.rawText.isEmpty || !detail.tags.isEmpty {
                     RichNoteText(
                         rawText: detail.rawText,
@@ -291,7 +351,7 @@ struct NoteDetailView: View {
                 }
             } else if let error = model.loadError {
                 Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.callout)
+                    .appFont(.callout)
                     .foregroundStyle(.secondary)
             } else {
                 ProgressView()
@@ -302,60 +362,105 @@ struct NoteDetailView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    // MARK: - Comments
+    // MARK: - Comments (flattened directly into the outer LazyVStack for 120Hz scrolling)
 
     @ViewBuilder
-    private var commentList: some View {
+    private var commentListItems: some View {
         let comments = model.comments
+        let visibleComments = comments.items.filter { !privacy.shouldHide(comment: $0) }
 
-        VStack(alignment: .leading, spacing: 16) {
-            if let count = model.detail?.commentCount {
-                Text("共 \(count) 条评论")
-                    .font(.subheadline.weight(.medium))
+        if let count = model.detail?.commentCount {
+            Text("共 \(count) 条评论")
+                .appFont(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+
+        if comments.items.isEmpty, let error = comments.error {
+            HStack(spacing: 12) {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .appFont(.callout)
                     .foregroundStyle(.secondary)
+                Button("重试") { Task { await comments.retry() } }
+                    .liquidGlassButton()
+                    .controlSize(.small)
+            }
+        } else if visibleComments.isEmpty, !comments.isLoading {
+            Text("还没有评论")
+                .appFont(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 8)
+        }
+
+        ForEach(visibleComments) { comment in
+            commentRow(comment)
+                .id("comment-\(comment.id)")
+                .task { await comments.loadMoreIfNeeded(current: comment) }
+
+            let visibleReplies = comment.replies.filter { !privacy.shouldHide(comment: $0) }
+            ForEach(visibleReplies) { reply in
+                commentRow(reply)
+                    .id("comment-\(reply.id)")
+                    .padding(.leading, 38)
             }
 
-            if comments.items.isEmpty, let error = comments.error {
-                HStack(spacing: 12) {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Button("重试") { Task { await comments.retry() } }
-                        .liquidGlassButton()
-                        .controlSize(.small)
+            if comment.hasMoreReplies {
+                Button("展开更多回复") {
+                    Task { await model.loadMoreReplies(for: comment, client: auth.client) }
                 }
-            } else if comments.items.isEmpty, !comments.isLoading {
-                Text("还没有评论")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, 8)
+                .buttonStyle(.link)
+                .appFont(.caption)
+                .padding(.leading, 38)
             }
+        }
 
-            LazyVStack(alignment: .leading, spacing: 16) {
-                ForEach(comments.items) { comment in
-                    VStack(alignment: .leading, spacing: 12) {
-                        commentRow(comment)
-                        ForEach(comment.replies) { reply in
-                            commentRow(reply)
-                                .padding(.leading, 38)
-                        }
-                        if comment.hasMoreReplies {
-                            Button("展开更多回复") {
-                                Task { await model.loadMoreReplies(for: comment, client: auth.client) }
-                            }
-                            .buttonStyle(.link)
-                            .font(.caption)
-                            .padding(.leading, 38)
-                        }
-                    }
-                    .task { await comments.loadMoreIfNeeded(current: comment) }
+        if comments.isLoading {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+        }
+    }
+
+    private var resolvedHighlightedCommentID: String? {
+        if let targetID = highlightedCommentID, !targetID.isEmpty {
+            for comment in model.comments.items {
+                if comment.id == targetID { return comment.id }
+                if let reply = comment.replies.first(where: { $0.id == targetID }) {
+                    return reply.id
                 }
             }
+        }
+        if let hint = highlightedCommentHint?.trimmingCharacters(in: .whitespacesAndNewlines), !hint.isEmpty {
+            for comment in model.comments.items {
+                if comment.content.trimmingCharacters(in: .whitespacesAndNewlines) == hint {
+                    return comment.id
+                }
+                if let reply = comment.replies.first(where: {
+                    $0.content.trimmingCharacters(in: .whitespacesAndNewlines) == hint
+                }) {
+                    return reply.id
+                }
+            }
+        }
+        return nil
+    }
 
-            if comments.isLoading {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+    private func isHighlightedComment(_ comment: Comment) -> Bool {
+        if let targetID = highlightedCommentID, !targetID.isEmpty, comment.id == targetID {
+            return true
+        }
+        if let resolved = resolvedHighlightedCommentID, comment.id == resolved {
+            return true
+        }
+        return false
+    }
+
+    private func scrollToHighlightedCommentIfNeeded(using scroll: ScrollViewProxy) {
+        guard !didScrollToHighlighted, let targetID = resolvedHighlightedCommentID else { return }
+        didScrollToHighlighted = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            withAnimation(.easeInOut(duration: 0.32)) {
+                scroll.scrollTo("comment-\(targetID)", anchor: .center)
             }
         }
     }
@@ -363,6 +468,7 @@ struct NoteDetailView: View {
     private func commentRow(_ comment: Comment) -> some View {
         CommentRow(
             comment: comment,
+            isHighlighted: isHighlightedComment(comment),
             onOpenAuthor: { openUser(comment.author) },
             onOpenLink: openLink,
             onReply: {
@@ -371,8 +477,22 @@ struct NoteDetailView: View {
             },
             onLike: {
                 requireLogin { await model.toggleLike(of: comment, client: auth.client) }
+            },
+            onShare: {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showingSharePopover = false
+                    sharingComment = comment
+                }
             }
         )
+    }
+
+    private func commentShareURL(for comment: Comment) -> URL {
+        var components = URLComponents(string: shareURL.absoluteString)
+        var items = components?.queryItems ?? []
+        items.append(URLQueryItem(name: "comment_id", value: comment.id))
+        components?.queryItems = items
+        return components?.url ?? shareURL
     }
 
     private func openLink(_ link: NoteLink) {
@@ -408,7 +528,7 @@ struct NoteDetailView: View {
             if let replyTarget {
                 HStack {
                     Text("回复 \(replyTarget.author.nickname)")
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button {
@@ -440,7 +560,7 @@ struct NoteDetailView: View {
                             showingMentionPicker.toggle()
                         } label: {
                             Image(systemName: "at")
-                                .font(.callout.weight(.medium))
+                                .font(.system(size: 15, weight: .medium))
                                 .foregroundStyle(showingMentionPicker ? Color(nsColor: .controlAccentColor) : .secondary)
                         }
                         .buttonStyle(.plain)
@@ -456,7 +576,7 @@ struct NoteDetailView: View {
                             showingEmojiPicker.toggle()
                         } label: {
                             Image(systemName: "face.smiling")
-                                .font(.body)
+                                .font(.system(size: 16))
                                 .foregroundStyle(showingEmojiPicker ? Color(nsColor: .controlAccentColor) : .secondary)
                         }
                         .buttonStyle(.plain)
@@ -471,15 +591,15 @@ struct NoteDetailView: View {
                         if !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                             Button(action: send) {
                                 Image(systemName: "arrow.up.circle.fill")
-                                    .font(.title3)
+                                    .font(.system(size: 20))
                                     .foregroundStyle(Color(nsColor: .controlAccentColor))
                             }
                             .buttonStyle(.plain)
                             .help("发送评论")
                         }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
+                    .padding(.horizontal, 14)
+                    .frame(height: 38)
                     .frame(maxWidth: .infinity)
                     .liquidGlass(Capsule(), interactive: true)
 
@@ -487,16 +607,16 @@ struct NoteDetailView: View {
                         Button {
                             requireLogin { await model.toggleLike(client: auth.client) }
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(spacing: 5) {
                                 Image(systemName: detail.liked ? "heart.fill" : "heart")
-                                    .font(.callout)
+                                    .font(.system(size: 16, weight: .medium))
                                 Text(detail.likes)
-                                    .font(.caption.monospacedDigit())
+                                    .appFont(.callout).monospacedDigit()
                                     .lineLimit(1)
                             }
                             .foregroundStyle(detail.liked ? Color.accentColor : .primary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 13)
+                            .frame(height: 38)
                             .contentShape(Capsule())
                             .liquidGlass(
                                 Capsule(),
@@ -511,16 +631,16 @@ struct NoteDetailView: View {
                         Button {
                             requireLogin { await model.toggleCollect(client: auth.client) }
                         } label: {
-                            HStack(spacing: 3) {
+                            HStack(spacing: 5) {
                                 Image(systemName: detail.collected ? "star.fill" : "star")
-                                    .font(.callout)
+                                    .font(.system(size: 16, weight: .medium))
                                 Text(detail.collects)
-                                    .font(.caption.monospacedDigit())
+                                    .appFont(.callout).monospacedDigit()
                                     .lineLimit(1)
                             }
                             .foregroundStyle(detail.collected ? Color.accentColor : .primary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 13)
+                            .frame(height: 38)
                             .contentShape(Capsule())
                             .liquidGlass(
                                 Capsule(),
@@ -538,9 +658,9 @@ struct NoteDetailView: View {
                             }
                         } label: {
                             Image(systemName: copiedFeedback ? "checkmark" : "arrowshape.turn.up.right")
-                                .font(.callout)
+                                .font(.system(size: 16, weight: .medium))
                                 .foregroundStyle(copiedFeedback ? Color.green : .primary)
-                                .frame(width: 30, height: 30)
+                                .frame(width: 38, height: 38)
                                 .contentShape(Circle())
                                 .liquidGlass(
                                     Circle(),
@@ -688,7 +808,7 @@ private struct MentionUserPicker: View {
                     .foregroundStyle(.secondary)
                 TextField("搜索要 @ 的用户…", text: $query)
                     .textFieldStyle(.plain)
-                    .font(.callout)
+                    .appFont(.callout)
                 if !query.isEmpty {
                     Button { query = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -713,7 +833,7 @@ private struct MentionUserPicker: View {
                             .padding(.vertical, 16)
                     } else if displayedUsers.isEmpty {
                         Text(query.isEmpty ? "输入昵称搜索要 @ 的用户" : "未找到匹配的用户")
-                            .font(.caption)
+                            .appFont(.caption)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 20)
@@ -725,7 +845,7 @@ private struct MentionUserPicker: View {
                                 HStack(spacing: 10) {
                                     AvatarView(author: user, size: 28)
                                     Text(user.nickname)
-                                        .font(.callout)
+                                        .appFont(.callout)
                                         .lineLimit(1)
                                     Spacer(minLength: 0)
                                 }
@@ -766,13 +886,15 @@ private struct MentionUserPicker: View {
     }
 }
 
-/// One comment row with clickable avatar/author, rich @mentions/#topics, reply button, and like button.
+/// One comment row with clickable avatar/author, rich @mentions/#topics, reply, like, and share buttons.
 struct CommentRow: View {
     let comment: Comment
+    var isHighlighted: Bool = false
     let onOpenAuthor: () -> Void
     let onOpenLink: (NoteLink) -> Void
     let onReply: () -> Void
     let onLike: () -> Void
+    let onShare: () -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -796,49 +918,121 @@ struct CommentRow: View {
                             .padding(.horizontal, 6)
                             .padding(.vertical, 1)
                             .foregroundStyle(Color.accentColor)
-                            .liquidGlass(Capsule(), tint: Color.accentColor.opacity(0.22))
+                            .background(
+                                Capsule()
+                                    .fill(Color.accentColor.opacity(0.14))
+                                    .overlay(
+                                        Capsule().strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 0.5)
+                                    )
+                            )
+                    }
+
+                    if isHighlighted {
+                        Text("定位评论")
+                            .appFont(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .foregroundStyle(.white)
+                            .background(Capsule().fill(Color.accentColor))
                     }
                 }
 
-                RichNoteText(
-                    rawText: comment.content,
-                    mentions: comment.mentions,
-                    replyPrefix: comment.replyTo.map { ($0, comment.replyToAuthor) },
-                    emojiSize: 16,
-                    onOpenLink: onOpenLink
-                )
-                .appFont(.callout)
+                if !comment.content.isEmpty || comment.replyTo != nil {
+                    RichNoteText(
+                        rawText: comment.content,
+                        mentions: comment.mentions,
+                        replyPrefix: comment.replyTo.map { ($0, comment.replyToAuthor) },
+                        emojiSize: 16,
+                        onOpenLink: onOpenLink
+                    )
+                    .appFont(.callout)
+                }
+
+                if let audioInfo = comment.audioInfo {
+                    CommentAudioView(id: "comment-\(comment.id)", audio: audioInfo)
+                        .padding(.top, 2)
+                }
 
                 HStack(spacing: 12) {
-                    let meta = [comment.time?.formatted(.relative(presentation: .named)), comment.ipLocation]
+                    let meta = [comment.time.map(Self.fastRelativeTime), comment.ipLocation]
                         .compactMap { $0 }.joined(separator: " · ")
                     if !meta.isEmpty {
                         Text(meta)
-                            .font(.caption2)
+                            .appFont(.caption2)
                             .foregroundStyle(.secondary)
                     }
                     Button("回复", action: onReply)
                         .buttonStyle(.plain)
-                        .font(.caption2.weight(.medium))
+                        .appFont(.caption2)
                         .foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Button(action: onLike) {
-                VStack(spacing: 2) {
-                    Image(systemName: comment.liked ? "heart.fill" : "heart")
-                        .font(.caption)
-                        .foregroundStyle(comment.liked ? Color.accentColor : .secondary)
-                    Text(comment.likes)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
+            HStack(alignment: .top, spacing: 8) {
+                Button(action: onLike) {
+                    VStack(spacing: 2) {
+                        Image(systemName: comment.liked ? "heart.fill" : "heart")
+                            .font(.caption)
+                            .foregroundStyle(comment.liked ? Color.accentColor : .secondary)
+                        Text(comment.likes)
+                            .appFont(.caption2)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    .padding(.horizontal, 4)
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 4)
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+
+                Button(action: onShare) {
+                    Image(systemName: "arrowshape.turn.up.right")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help("分享评论")
             }
-            .buttonStyle(.plain)
         }
+        .padding(isHighlighted ? 10 : 0)
+        .background {
+            if isHighlighted {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.11))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.accentColor.opacity(0.45), lineWidth: 1.2)
+                    )
+            }
+        }
+        .compositingGroup()
+    }
+
+    private static let monthDayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "MM-dd"
+        return f
+    }()
+
+    private static let fullDateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    /// Fast, zero-ICU-allocation relative timestamp so scrolling 100+ comments never stalls 120Hz.
+    private static func fastRelativeTime(_ date: Date) -> String {
+        let seconds = Int(Date().timeIntervalSince(date))
+        if seconds < 60 { return "刚刚" }
+        if seconds < 3600 { return "\(seconds / 60)分钟前" }
+        if seconds < 86400 { return "\(seconds / 3600)小时前" }
+        if seconds < 86400 * 7 { return "\(seconds / 86400)天前" }
+        let cal = Calendar.current
+        if cal.component(.year, from: date) == cal.component(.year, from: Date()) {
+            return monthDayFormatter.string(from: date)
+        }
+        return fullDateFormatter.string(from: date)
     }
 }

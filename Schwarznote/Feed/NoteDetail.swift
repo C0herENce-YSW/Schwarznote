@@ -46,6 +46,10 @@ nonisolated struct NoteDetail: Sendable, Decodable {
     var commentCount: String
     /// Whether the account follows the note's author.
     var relation: FollowRelation
+    /// Author's real server-side media save permission (false when author disabled image/video saving).
+    let canSaveMedia: Bool
+    /// Official server audio payload for voice notes (`note_card.audio_info`), including `asr_text`.
+    let audioInfo: CommentAudioInfo?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
@@ -61,6 +65,7 @@ nonisolated struct NoteDetail: Sendable, Decodable {
         author = try card.decode(Author.self, forKey: AnyKey("user"))
         time = card.date("time")
         ipLocation = card.string("ip_location")
+        audioInfo = card.value(CommentAudioInfo.self, "audio_info", "audioInfo")
 
         let interact = card.nested("interact_info")
         liked = interact?.value(Bool.self, "liked") ?? false
@@ -70,6 +75,7 @@ nonisolated struct NoteDetail: Sendable, Decodable {
         commentCount = interact?.string("comment_count") ?? "0"
         relation = FollowRelation(rawValue: interact?.string("relation") ?? "")
             ?? (interact?.value(Bool.self, "followed") == true ? .follows : .none)
+        canSaveMedia = Self.resolveSavePermission(card: card, interact: interact)
 
         let images = card.value([ImageEntry].self, "image_list") ?? []
         if let video = Self.extractVideoStream(from: card) {
@@ -108,6 +114,72 @@ nonisolated struct NoteDetail: Sendable, Decodable {
         }
 
         return nil
+    }
+
+    /// Evaluates Xiaohongshu's server-side save/download restriction flags across `note_card`,
+    /// `share_info`, `interact_info`, and `video.capa`.
+    private static func resolveSavePermission(
+        card: KeyedDecodingContainer<AnyKey>,
+        interact: KeyedDecodingContainer<AnyKey>?
+    ) -> Bool {
+        let forbidKeys = [
+            "disable_save", "disableSave",
+            "forbid_save", "forbidSave",
+            "disallow_save", "disallowSave",
+            "not_allow_save", "notAllowSave",
+            "forbid_download", "forbidDownload",
+            "image_download_disabled", "video_download_disabled",
+            "ban_save", "no_save",
+        ]
+        for key in forbidKeys {
+            if card.value(Bool.self, key) == true { return false }
+            if interact?.value(Bool.self, key) == true { return false }
+        }
+        let allowKeys = ["allow_save", "allowSave", "can_save", "canSave", "allow_download", "allowDownload"]
+        for key in allowKeys {
+            if card.value(Bool.self, key) == false { return false }
+            if interact?.value(Bool.self, key) == false { return false }
+        }
+
+        if let shareInfo = card.nested("share_info") ?? card.nested("shareInfo") {
+            if shareInfo.value(Bool.self, "un_share", "unShare") == true { return false }
+            for key in forbidKeys where shareInfo.value(Bool.self, key) == true { return false }
+            for key in allowKeys where shareInfo.value(Bool.self, key) == false { return false }
+            if let entries = shareInfo.value([ShareFunctionEntry].self, "function_entries", "functionEntries") {
+                for entry in entries {
+                    let t = entry.type.lowercased()
+                    if t.contains("disallow_save") || t.contains("forbid_save") || t.contains("disable_save") {
+                        return false
+                    }
+                    if (t.contains("download") || t.contains("save")) && (entry.disabled == true || entry.allow == false) {
+                        return false
+                    }
+                }
+            }
+        }
+
+        if let video = card.nested("video") {
+            for key in forbidKeys where video.value(Bool.self, key) == true { return false }
+            if let capa = video.nested("capa") {
+                for key in forbidKeys where capa.value(Bool.self, key) == true { return false }
+                for key in allowKeys where capa.value(Bool.self, key) == false { return false }
+            }
+        }
+
+        return true
+    }
+
+    private struct ShareFunctionEntry: Decodable {
+        let type: String
+        let disabled: Bool?
+        let allow: Bool?
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: AnyKey.self)
+            type = c.string("type", "name") ?? ""
+            disabled = c.value(Bool.self, "disabled", "disable", "is_disabled")
+            allow = c.value(Bool.self, "allow", "enable", "enabled")
+        }
     }
 }
 
@@ -225,11 +297,48 @@ nonisolated struct NoteDetailPayload: Decodable, Sendable {
     }
 }
 
+// MARK: - Audio (Voice Comments & Voice Notes)
+
+/// Official Xiaohongshu `audio_info` payload returned by `/api/sns/web/v2/comment/page`,
+/// `/comment/sub/page`, and `/api/sns/web/v1/feed`, containing both the playable audio URL
+/// and Xiaohongshu's server-transcribed `asr_text`.
+nonisolated struct CommentAudioInfo: Hashable, Sendable, Decodable {
+    let url: URL?
+    /// Duration in milliseconds (as returned by Xiaohongshu API).
+    let durationMs: Int
+    /// Server-side speech-to-text transcript (`asr_text` / `asrText`).
+    let asrText: String?
+    /// Optional status/label text (`tag_text` / `tagText`).
+    let tagText: String?
+
+    init(url: URL?, durationMs: Int, asrText: String?, tagText: String? = nil) {
+        self.url = url
+        self.durationMs = durationMs
+        self.asrText = asrText
+        self.tagText = tagText
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        let rawURL = c.nested("play_info")?.string("url", "audio_url", "play_url")
+            ?? c.nested("playInfo")?.string("url", "audioUrl", "playUrl")
+            ?? c.string("url", "audio_url", "audioUrl", "link")
+        url = URL(webImage: rawURL)
+        let rawDuration = c.double("duration", "audio_duration", "audioDuration") ?? 0
+        durationMs = Int(rawDuration)
+        let rawAsr = c.string("asr_text", "asrText")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        asrText = (rawAsr?.isEmpty == false) ? rawAsr : nil
+        let rawTag = c.string("tag_text", "tagText")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        tagText = (rawTag?.isEmpty == false) ? rawTag : nil
+    }
+}
+
 // MARK: - Comments
 
 nonisolated struct Comment: Identifiable, Sendable, Decodable {
     let id: String
     let content: String
+    let audioInfo: CommentAudioInfo?
     let author: Author
     let mentions: [Author]
     let time: Date?
@@ -252,6 +361,13 @@ nonisolated struct Comment: Identifiable, Sendable, Decodable {
         guard let id = c.string("id") else { throw Invalid() }
         self.id = id
         content = c.string("content") ?? ""
+        if let decodedAudio = c.value(CommentAudioInfo.self, "audio_info", "audioInfo"),
+           decodedAudio.url != nil || decodedAudio.asrText != nil || decodedAudio.tagText != nil
+        {
+            audioInfo = decodedAudio
+        } else {
+            audioInfo = nil
+        }
         author = try c.decode(Author.self, forKey: AnyKey("user_info"))
         mentions = (c.value(LossyArray<Author>.self, "at_users")?.elements ?? []).filter { !$0.nickname.isEmpty }
         time = c.date("create_time")

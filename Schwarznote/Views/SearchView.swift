@@ -194,7 +194,7 @@ struct SearchView: View {
                     .foregroundStyle(.secondary)
                 TextField("", text: $text)
                     .textFieldStyle(.plain)
-                    .font(.body)
+                    .appFont(.body)
                     .focused($searchFieldFocused)
                     .onSubmit {
                         guard auth.contentKey != nil else { return }
@@ -225,7 +225,7 @@ struct SearchView: View {
                                     searchFieldFocused = false
                                 } label: {
                                     Text(word)
-                                        .font(.caption)
+                                        .appFont(.caption)
                                         .padding(.horizontal, 10)
                                         .padding(.vertical, 4)
                                         .contentShape(Capsule())
@@ -250,7 +250,7 @@ struct SearchView: View {
             } else if let error = activePagerError {
                 HStack(spacing: 10) {
                     Label(error, systemImage: "exclamationmark.triangle")
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                     Button("重试") {
                         refreshNonce += 1
@@ -260,7 +260,7 @@ struct SearchView: View {
                 }
             } else {
                 Text("没有找到“\(model.keyword)”相关的结果")
-                    .font(.callout)
+                    .appFont(.callout)
                     .foregroundStyle(.secondary)
             }
         }
@@ -372,14 +372,14 @@ private struct UserResultRow: View {
             AvatarView(author: user.author, size: 52)
             VStack(alignment: .leading, spacing: 4) {
                 Text(user.author.nickname)
-                    .font(.headline)
+                    .appFont(.headline)
                     .lineLimit(1)
                 let details = [user.redID.map { "小红书号：\($0)" },
                                user.fans.map { "粉丝 \($0)" },
                                user.noteCount.map { "笔记 \($0)" }].compactMap { $0 }
                 if !details.isEmpty {
                     Text(details.joined(separator: "  ·  "))
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -387,7 +387,7 @@ private struct UserResultRow: View {
             Spacer(minLength: 0)
             if user.relation.isFollowing {
                 Text("已关注")
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 4)

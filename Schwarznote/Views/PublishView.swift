@@ -45,45 +45,52 @@ struct PublishView: View {
 
     private var publishTitleBar: some View {
         let accent = Color(nsColor: .controlAccentColor)
-        return GlassContainer(spacing: 8) {
-            HStack(spacing: 8) {
-                ForEach(PublishSection.allCases) { section in
-                    let isSelected = navigation.publishSection == section
-                    Button {
-                        withAnimation(.snappy(duration: 0.2)) {
-                            navigation.publishSection = section
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(section.rawValue)
-                                .font(.callout.weight(isSelected ? .semibold : .regular))
-                            if section == .drafts && !draftStore.drafts.isEmpty {
-                                Text("\(draftStore.drafts.count)")
-                                    .font(.caption2.monospacedDigit().bold())
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(
-                                        Capsule().fill(isSelected ? Color.white.opacity(0.25) : Color.primary.opacity(0.1))
-                                    )
+        return HStack(spacing: 0) {
+            Spacer(minLength: 0)
+
+            GlassContainer(spacing: 8) {
+                HStack(spacing: 8) {
+                    ForEach(PublishSection.allCases) { section in
+                        let isSelected = navigation.publishSection == section
+                        Button {
+                            withAnimation(.snappy(duration: 0.2)) {
+                                navigation.publishSection = section
                             }
+                        } label: {
+                            HStack(spacing: 5) {
+                                Text(section.rawValue)
+                                    .appFont(.custom(size: 13, bold: isSelected))
+                                if section == .drafts && !draftStore.drafts.isEmpty {
+                                    Text("\(draftStore.drafts.count)")
+                                        .appFont(.custom(size: 10.5, bold: true))
+                                        .monospacedDigit()
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(
+                                            Capsule().fill(isSelected ? Color.white.opacity(0.25) : Color.primary.opacity(0.1))
+                                        )
+                                }
+                            }
+                            .foregroundStyle(isSelected ? .white : .primary)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .contentShape(Capsule())
+                            .liquidGlass(
+                                Capsule(),
+                                tint: isSelected ? accent : nil,
+                                interactive: true
+                            )
                         }
-                        .foregroundStyle(isSelected ? .white : .primary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .contentShape(Capsule())
-                        .liquidGlass(
-                            Capsule(),
-                            tint: isSelected ? accent : nil,
-                            interactive: true
-                        )
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
                 }
-                Spacer()
             }
+
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 10)
+        .padding(.top, 70)
+        .padding(.bottom, 10)
     }
 }
 
@@ -148,10 +155,10 @@ private struct NativeNoteComposer: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text(kind == .imageText ? "图片素材" : "视频素材")
-                    .font(.headline)
+                    .appFont(.headline)
                 if kind == .imageText && !selectedURLs.isEmpty {
                     Text("\(selectedURLs.count) / 18")
-                        .font(.caption.monospacedDigit())
+                        .appFont(.caption).monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -182,11 +189,11 @@ private struct NativeNoteComposer: View {
                     .foregroundStyle(isDropTargeted ? Color.accentColor : .secondary)
 
                 Text(kind == .imageText ? "点击选择图片，或将本地图片拖拽到这里" : "点击选择视频，或将本地视频拖拽到这里")
-                    .font(.callout.weight(.medium))
+                    .appFont(.calloutMedium)
                     .foregroundStyle(.primary)
 
                 Text(kind == .imageText ? "支持 JPG / PNG / HEIC / WebP，最多 18 张" : "支持 MP4 / MOV / M4V 格式视频文件")
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)
@@ -220,7 +227,7 @@ private struct NativeNoteComposer: View {
                             .overlay(alignment: .topLeading) {
                                 if idx == 0 {
                                     Text("封面")
-                                        .font(.caption2.bold())
+                                        .appFont(.custom(size: 10.5, bold: true))
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 3)
@@ -281,7 +288,7 @@ private struct NativeNoteComposer: View {
                             Image(systemName: "plus")
                                 .font(.title2)
                             Text("添加")
-                                .font(.caption)
+                                .appFont(.caption)
                         }
                         .foregroundStyle(.secondary)
                         .frame(width: 100, height: 160)
@@ -320,11 +327,11 @@ private struct NativeNoteComposer: View {
                 Image(systemName: "film")
                     .foregroundStyle(.secondary)
                 Text(url.lastPathComponent)
-                    .font(.caption.weight(.medium))
+                    .appFont(.captionBold)
                     .lineLimit(1)
                 if let size = fileSizeString(for: url) {
                     Text(size)
-                        .font(.caption2.monospacedDigit())
+                        .appFont(.caption2).monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -369,7 +376,7 @@ private struct NativeNoteComposer: View {
                 HStack(spacing: 8) {
                     HStack(spacing: 6) {
                         Text("#")
-                            .font(.callout.bold())
+                            .appFont(.calloutMedium)
                             .foregroundStyle(Color.accentColor)
                         TextField("添加话题，回车确认", text: $topicInput)
                             .textFieldStyle(.plain)
@@ -392,7 +399,7 @@ private struct NativeNoteComposer: View {
                                 ForEach(topics, id: \.self) { tag in
                                     HStack(spacing: 5) {
                                         Text("#\(tag)")
-                                            .font(.caption.weight(.medium))
+                                            .appFont(.captionBold)
                                             .foregroundStyle(Color.accentColor)
                                         Button {
                                             withAnimation { topics.removeAll { $0 == tag } }
@@ -422,7 +429,7 @@ private struct NativeNoteComposer: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Text("可见范围")
-                    .font(.callout)
+                    .appFont(.callout)
                     .foregroundStyle(.secondary)
 
                 GlassContainer(spacing: 8) {
@@ -456,7 +463,7 @@ private struct NativeNoteComposer: View {
                 HStack(spacing: 10) {
                     ProgressView().controlSize(.small)
                     Text(progressMessage)
-                        .font(.callout)
+                        .appFont(.callout)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 14)
@@ -470,7 +477,7 @@ private struct NativeNoteComposer: View {
                     Image(systemName: statusBanner.isError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(statusBanner.isError ? .orange : .green)
                     Text(statusBanner.text)
-                        .font(.callout)
+                        .appFont(.callout)
                         .foregroundStyle(statusBanner.isError ? .orange : .primary)
                     Spacer()
                 }
@@ -726,26 +733,26 @@ private struct DraftsListView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 8) {
                                     Text(draft.kind.title)
-                                        .font(.caption2.bold())
+                                        .appFont(.custom(size: 10.5, bold: true))
                                         .foregroundStyle(Color.accentColor)
                                         .padding(.horizontal, 7)
                                         .padding(.vertical, 2)
                                         .liquidGlass(Capsule(), tint: Color.accentColor.opacity(0.16))
 
                                     Text(draft.title.isEmpty ? "未命名草稿" : draft.title)
-                                        .font(.callout.weight(.semibold))
+                                        .appFont(.calloutMedium)
                                         .lineLimit(1)
                                 }
 
                                 if !draft.body.isEmpty {
                                     Text(draft.body)
-                                        .font(.caption)
+                                        .appFont(.caption)
                                         .foregroundStyle(.secondary)
                                         .lineLimit(1)
                                 }
 
                                 Text("更新于 \(draft.updatedAt.formatted(.relative(presentation: .named))) · \(draft.filePaths.count) 个素材")
-                                    .font(.caption2)
+                                    .appFont(.caption2)
                                     .foregroundStyle(.tertiary)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)

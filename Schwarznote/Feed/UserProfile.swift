@@ -47,6 +47,7 @@ nonisolated struct UserProfile: Sendable, Decodable {
 
     let nickname: String
     let avatarURL: URL?
+    let bannerURL: URL?
     let redID: String?
     let bio: String
     let ipLocation: String?
@@ -57,11 +58,17 @@ nonisolated struct UserProfile: Sendable, Decodable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         let basic = c.nested("basic_info")
-        nickname = basic?.string("nickname") ?? ""
-        avatarURL = URL(webImage: basic?.string("imageb", "images"))
-        redID = basic?.string("red_id")
-        bio = basic?.string("desc") ?? ""
-        ipLocation = basic?.string("ip_location")
+        nickname = basic?.string("nickname") ?? c.string("nickname") ?? ""
+        avatarURL = URL(webImage: basic?.string("imageb", "images") ?? c.string("imageb", "images"))
+        let rawBanner = c.nested("banner_info")?.string("image", "image_url", "url", "bg_image")
+            ?? c.nested("bannerInfo")?.string("image", "imageUrl", "url", "bgImage")
+            ?? c.nested("banner")?.string("bg_image", "image", "image_url", "url")
+            ?? basic?.string("banner_image", "banner", "background", "bg_image", "banner_url", "bannerUrl")
+            ?? c.string("banner_image", "banner", "background", "bg_image", "banner_url", "bannerUrl")
+        bannerURL = URL(webImage: rawBanner)
+        redID = basic?.string("red_id") ?? c.string("red_id")
+        bio = basic?.string("desc") ?? c.string("desc") ?? ""
+        ipLocation = basic?.string("ip_location") ?? c.string("ip_location")
         stats = (c.value([StatEntry].self, "interactions") ?? []).map { Stat(name: $0.name, count: $0.count) }
         relation = FollowRelation(rawValue: c.nested("extra_info")?.string("fstatus") ?? "") ?? .none
     }
@@ -107,6 +114,7 @@ nonisolated struct FollowPayload: Decodable, Sendable {
 final class UserProfileModel: Identifiable {
     let author: Author
     private(set) var profile: UserProfile?
+    private(set) var bannerURL: URL?
     private(set) var loadError: String?
     private(set) var relation: FollowRelation
     /// Shown as an alert when following fails.
@@ -139,7 +147,11 @@ final class UserProfileModel: Identifiable {
         do {
             let profile = try await client.userProfile(id: id, xsecToken: token, xsecSource: source)
             self.profile = profile
+            self.bannerURL = profile.bannerURL
             relation = profile.relation
+            if self.bannerURL == nil {
+                self.bannerURL = await client.fetchProfileBannerURL(userID: id, isSelf: false)
+            }
         } catch {
             loadError = error.localizedDescription
         }

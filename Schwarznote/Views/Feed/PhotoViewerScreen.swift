@@ -9,6 +9,8 @@ import SwiftUI
 /// Live Photo replay, and Video playback. Escape closes it.
 struct PhotoViewerScreen: View {
     let media: [MediaItem]
+    let canSaveMedia: Bool
+    let suggestedTitle: String
 
     @Environment(\.dismiss) private var dismiss
     @State private var index: Int
@@ -16,8 +18,10 @@ struct PhotoViewerScreen: View {
     @State private var video: PlayableVideo?
     @State private var showsChrome = true
 
-    init(media: [MediaItem], startAt index: Int) {
+    init(media: [MediaItem], startAt index: Int, canSaveMedia: Bool = true, suggestedTitle: String = "") {
         self.media = media
+        self.canSaveMedia = canSaveMedia
+        self.suggestedTitle = suggestedTitle
         _index = State(initialValue: min(max(index, 0), max(media.count - 1, 0)))
     }
 
@@ -78,9 +82,10 @@ struct PhotoViewerScreen: View {
             }
         }
         .overlay(alignment: .bottom) { chrome }
+        .dismissSheetOnOutsideClick { dismiss() }
         .onAppear { arrive() }
         .sheet(item: $video) { video in
-            VideoPlayerScreen(url: video.url)
+            VideoPlayerScreen(url: video.url, canSaveMedia: canSaveMedia, suggestedTitle: suggestedTitle)
         }
     }
 
@@ -102,6 +107,28 @@ struct PhotoViewerScreen: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(24)
             .contentShape(Rectangle())
+            .contextMenu {
+                if !canSaveMedia {
+                    Label("作者已设置禁止保存此内容", systemImage: "lock.fill")
+                } else if current.kind == .video {
+                    Button {
+                        MediaSaver.saveVideo(urls: current.allVideoURLs, suggestedName: suggestedTitle)
+                    } label: {
+                        Label("保存视频…", systemImage: "square.and.arrow.down")
+                    }
+                } else {
+                    Button {
+                        MediaSaver.saveImage(url: current.imageURL, suggestedName: suggestedTitle)
+                    } label: {
+                        Label("保存图片…", systemImage: "square.and.arrow.down")
+                    }
+                    Button {
+                        MediaSaver.copyImage(url: current.imageURL)
+                    } label: {
+                        Label("拷贝图片", systemImage: "doc.on.doc")
+                    }
+                }
+            }
             .onTapGesture { activate() }
             .id(index)
             .transition(.opacity)
@@ -118,7 +145,7 @@ struct PhotoViewerScreen: View {
                         DispatchQueue.main.async { playingLive = true }
                     } label: {
                         Label("LIVE · 重播", systemImage: "livephoto")
-                            .font(.caption.bold())
+                            .appFont(.captionBold)
                     }
                     .buttonStyle(.plain)
                 }
@@ -132,7 +159,7 @@ struct PhotoViewerScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .font(.callout)
+            .appFont(.callout)
             .foregroundStyle(.white)
             .padding(.horizontal, 18)
             .padding(.vertical, 8)

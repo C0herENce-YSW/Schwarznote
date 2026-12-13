@@ -101,7 +101,7 @@ struct NoteCard: View {
                 .font(.caption)
                 .foregroundStyle(note.liked ? Color.accentColor : .secondary)
             Text(note.likes)
-                .font(.caption)
+                .appFont(.caption)
                 .foregroundStyle(note.liked ? Color.accentColor : .secondary)
                 .monospacedDigit()
         }

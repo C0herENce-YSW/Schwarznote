@@ -71,7 +71,7 @@ struct LoginView: View {
                 .controlSize(.small)
 
                 Text(controller.currentURL?.absoluteString ?? auth.region.webOrigin + "/login")
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -113,7 +113,7 @@ struct LoginView: View {
             }
 
             Text(controller.errorMessage ?? statusMessage)
-                .font(.caption)
+                .appFont(.caption)
                 .foregroundStyle(controller.errorMessage != nil ? .orange : .secondary)
                 .lineLimit(2)
 
@@ -124,7 +124,7 @@ struct LoginView: View {
                     controller.errorMessage = nil
                 }
                 .buttonStyle(.link)
-                .font(.caption)
+                .appFont(.caption)
             }
         }
         .padding(.horizontal, 16)

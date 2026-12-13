@@ -12,7 +12,9 @@ import Observation
 final class NoteDetailModel: Identifiable {
     let note: Note
     /// Where the note was opened from: "pc_feed" for feed cards, the share link's source for 私信.
-    let xsecSource: String
+    private(set) var xsecSource: String
+    /// Optional comment ID to pin to the top of the comment list (when opened from a shared comment).
+    let topCommentID: String
     private(set) var detail: NoteDetail?
     private(set) var loadError: String?
     /// Shown as an alert when an action fails.
@@ -23,9 +25,10 @@ final class NoteDetailModel: Identifiable {
 
     private var xsecToken: String { note.xsecToken ?? "" }
 
-    init(note: Note, xsecSource: String = "pc_feed") {
+    init(note: Note, xsecSource: String = "pc_feed", topCommentID: String = "") {
         self.note = note
         self.xsecSource = xsecSource
+        self.topCommentID = topCommentID
     }
 
     /// Detail and comments.
@@ -33,8 +36,16 @@ final class NoteDetailModel: Identifiable {
         await loadDetail(client: client)
         let id = note.id
         let token = xsecToken
+        let source = xsecSource
+        let pinnedCommentID = topCommentID
         await comments.reset { cursor, _ in
-            try await client.comments(noteID: id, xsecToken: token, cursor: cursor)
+            try await client.comments(
+                noteID: id,
+                xsecToken: token,
+                xsecSource: source,
+                cursor: cursor,
+                topCommentID: pinnedCommentID
+            )
         }
     }
 
@@ -44,8 +55,19 @@ final class NoteDetailModel: Identifiable {
         loadError = nil
         do {
             detail = try await client.noteDetail(id: note.id, xsecToken: xsecToken, xsecSource: xsecSource)
-        } catch {
-            loadError = error.localizedDescription
+        } catch let firstError {
+            // Shared comment / DM links occasionally omit `xsec_source`; retry common sources with the same token.
+            if !xsecToken.isEmpty {
+                let fallbacks = ["app_share", "pc_chat", "pc_share", "pc_feed"].filter { $0 != xsecSource }
+                for candidate in fallbacks {
+                    if let recovered = try? await client.noteDetail(id: note.id, xsecToken: xsecToken, xsecSource: candidate) {
+                        xsecSource = candidate
+                        detail = recovered
+                        return
+                    }
+                }
+            }
+            loadError = firstError.localizedDescription
         }
     }
 

@@ -14,6 +14,7 @@ import SwiftUI
 
 struct ShareNotePopover: View {
     let noteURL: URL
+    var sharedComment: (authorName: String, content: String)? = nil
     let onCopyLink: () -> Void
     let onDismiss: () -> Void
 
@@ -54,14 +55,33 @@ struct ShareNotePopover: View {
 
     private var mainView: some View {
         VStack(spacing: 16) {
-            Text("分享至")
-                .font(.headline)
+            Text(sharedComment == nil ? "分享至" : "分享评论至")
+                .appFont(.headline)
                 .padding(.top, 16)
+
+            if let sharedComment {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("@\(sharedComment.authorName) 的评论")
+                        .appFont(.caption2)
+                        .foregroundStyle(.secondary)
+                    Text(sharedComment.content)
+                        .appFont(.caption)
+                        .lineLimit(2)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+                .padding(.horizontal, 20)
+            }
 
             Group {
                 if !auth.isLoggedIn {
                     Text("登录后可分享给私信好友")
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 24)
                 } else if isLoading && friends.isEmpty {
@@ -70,12 +90,12 @@ struct ShareNotePopover: View {
                 } else if friends.isEmpty {
                     VStack(spacing: 6) {
                         Text(loadError ?? "暂无最近联系好友")
-                            .font(.caption)
+                            .appFont(.caption)
                             .foregroundStyle(.secondary)
                         if loadError != nil {
                             Button("重试") { Task { await loadFriends() } }
                                 .buttonStyle(.link)
-                                .font(.caption)
+                                .appFont(.caption)
                         }
                     }
                     .padding(.vertical, 22)
@@ -119,7 +139,7 @@ struct ShareNotePopover: View {
 
             if let sendError {
                 Text(sendError)
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -207,16 +227,16 @@ struct ShareNotePopover: View {
                     withAnimation(.easeInOut(duration: 0.18)) { screen = .main }
                 } label: {
                     Label("返回", systemImage: "chevron.left")
-                        .font(.callout)
+                        .appFont(.callout)
                 }
                 .liquidGlassButton()
                 .controlSize(.small)
                 Spacer()
                 Text("扫码分享")
-                    .font(.headline)
+                    .appFont(.headline)
                 Spacer()
                 Label("返回", systemImage: "chevron.left")
-                    .font(.callout)
+                    .appFont(.callout)
                     .opacity(0)
             }
             .padding(.horizontal, 20)
@@ -229,7 +249,7 @@ struct ShareNotePopover: View {
                 .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
 
             Text("打开手机小红书扫码查看笔记")
-                .font(.caption)
+                .appFont(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.bottom, 18)
         }
@@ -267,7 +287,16 @@ struct ShareNotePopover: View {
         isSending = true
         sendError = nil
         do {
-            try await WebNoteSharer.shared.share(noteURL: noteURL, to: targets, message: noteMessage)
+            if let sharedComment {
+                let extra = noteMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+                let base = "分享 @\(sharedComment.authorName) 的评论：「\(sharedComment.content)」\n\(noteURL.absoluteString)"
+                let payloadText = extra.isEmpty ? base : "\(base)\n\(extra)"
+                for chat in targets {
+                    try await WebChatSender.shared.sendText(payloadText, to: chat, region: auth.region)
+                }
+            } else {
+                try await WebNoteSharer.shared.share(noteURL: noteURL, to: targets, message: noteMessage)
+            }
             isSending = false
             withAnimation { sentSuccess = true }
             try? await Task.sleep(for: .seconds(1.0))
@@ -306,7 +335,7 @@ private struct FriendShareCell: View {
                     }
                     .scaleEffect(isHovered ? 1.04 : 1)
                 Text(user.nickname)
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(isSelected ? Color.accentColor : .primary)
                     .fontWeight(isSelected ? .medium : .regular)
                     .lineLimit(2)
@@ -340,7 +369,7 @@ private struct ShareCircleAction: View {
                     .liquidGlass(Circle(), tint: tint == .green ? .green.opacity(0.22) : nil, interactive: true)
                     .scaleEffect(isHovered ? 1.05 : 1)
                 Text(title)
-                    .font(.caption)
+                    .appFont(.caption)
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity)

@@ -118,13 +118,8 @@ final class ShortcutCenter {
     /// Installed by top-level list screens for actions like `.backToTop`.
     @ObservationIgnored var backToTopHandler: (() -> Void)?
 
-    static let defaults: [ShortcutAction: ShortcutKey] = [
-        .like: .defaultLike,
-        .collect: .defaultCollect,
-        .comment: .defaultComment,
-        .backToTop: .defaultBackToTop,
-    ]
-    private static let storageKey = "macosShortcutBindings"
+    static let defaults: [ShortcutAction: ShortcutKey] = [:]
+    private static let storageKey = "macosShortcutBindings.v2"
 
     init() {
         if let data = UserDefaults.standard.data(forKey: Self.storageKey),

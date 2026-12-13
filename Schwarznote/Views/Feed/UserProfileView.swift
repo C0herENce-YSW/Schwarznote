@@ -22,7 +22,7 @@ struct UserProfileView: View {
             VStack(spacing: 0) {
                 HStack {
                     Text(model.profile?.nickname ?? author.nickname)
-                        .font(.headline)
+                        .appFont(.headline)
                     Spacer()
                     Button {
                         dismiss()
@@ -43,50 +43,69 @@ struct UserProfileView: View {
 
                 Divider()
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 24) {
-                        header
+                GeometryReader { geo in
+                    ScrollView {
+                        VStack(alignment: .center, spacing: 24) {
+                            header
+                                .frame(maxWidth: 920)
 
-                        Divider()
+                            Divider()
 
-                        if model.notes.items.isEmpty, let error = model.notes.error {
-                            ErrorView(message: error) { await model.notes.retry() }
-                        } else if model.notes.items.isEmpty, !model.notes.isLoading {
-                            Text("还没有发布笔记")
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 48)
-                        }
+                            if model.notes.items.isEmpty, let error = model.notes.error {
+                                ErrorView(message: error) { await model.notes.retry() }
+                            } else if model.notes.items.isEmpty, !model.notes.isLoading {
+                                Text("还没有发布笔记")
+                                    .appFont(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 48)
+                            }
 
-                        LazyVGrid(columns: columns, spacing: 18) {
-                            ForEach(model.notes.items) { note in
-                                NoteCard(
-                                    note: note,
-                                    onOpen: { selectedNote = note },
-                                    onToggleLike: {
-                                        guard auth.isLoggedIn else {
-                                            model.actionError = "请先在“我”页面登录账号"
-                                            return
-                                        }
-                                        let client = auth.client
-                                        Task {
-                                            if let error = await model.notes.toggleLike(of: note, client: client) {
-                                                model.actionError = error
-                                            }
-                                        }
-                                    }
+                            if !model.notes.items.isEmpty {
+                                let available = max(geo.size.width - 48, 240)
+                                let spacing: CGFloat = 16
+                                let idealCardWidth: CGFloat = 210
+                                let maxCols = max(1, Int((available + spacing) / (idealCardWidth + spacing)))
+                                let colCount = min(model.notes.items.count, maxCols)
+                                let cardWidth = min(
+                                    240,
+                                    max(185, (available - CGFloat(maxCols - 1) * spacing) / CGFloat(maxCols))
                                 )
-                                .task { await model.notes.loadMoreIfNeeded(current: note) }
+                                let gridCols = Array(repeating: GridItem(.fixed(cardWidth), spacing: spacing), count: colCount)
+
+                                LazyVGrid(columns: gridCols, alignment: .center, spacing: 18) {
+                                    ForEach(model.notes.items) { note in
+                                        NoteCard(
+                                            note: note,
+                                            onOpen: { selectedNote = note },
+                                            onToggleLike: {
+                                                guard auth.isLoggedIn else {
+                                                    model.actionError = "请先在“我”页面登录账号"
+                                                    return
+                                                }
+                                                let client = auth.client
+                                                Task {
+                                                    if let error = await model.notes.toggleLike(of: note, client: client) {
+                                                        model.actionError = error
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        .task { await model.notes.loadMoreIfNeeded(current: note) }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .center)
+                            }
+
+                            if model.notes.isLoading {
+                                ProgressView()
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 16)
                             }
                         }
-
-                        if model.notes.isLoading {
-                            ProgressView()
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 16)
-                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(24)
                     }
-                    .padding(24)
                 }
             }
         } detail: { note in
@@ -104,6 +123,7 @@ struct UserProfileView: View {
         }
         .frame(minWidth: 880, idealWidth: 1020, minHeight: 620, idealHeight: 720)
         .background(appearance.backgroundColor)
+        .dismissSheetOnOutsideClick { dismiss() }
         .task { await model.load(client: auth.client) }
         .alert("操作失败", isPresented: Binding(
             get: { model.actionError != nil },
@@ -118,61 +138,101 @@ struct UserProfileView: View {
     private var author: Author { model.author }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 24) {
+        let bannerURL = model.bannerURL
+        let hasBg = bannerURL != nil
+
+        return VStack(alignment: .center, spacing: 12) {
             AvatarView(
                 author: Author(id: author.id, nickname: model.profile?.nickname ?? author.nickname,
                                avatarURL: model.profile?.avatarURL ?? author.avatarURL),
-                size: 96
+                size: 88
             )
+            .overlay(
+                Circle()
+                    .strokeBorder(hasBg ? Color.white.opacity(0.85) : Color.primary.opacity(0.08), lineWidth: 2)
+            )
+            .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 14) {
-                    Text(model.profile?.nickname ?? author.nickname)
-                        .font(.title2.bold())
-                    if author.id != auth.currentUser?.userId {
-                        FollowButton(relation: model.relation, nickname: author.nickname) { following in
-                            guard auth.isLoggedIn else {
-                                model.actionError = "请先在“我”页面登录账号"
-                                return
-                            }
-                            Task { await model.setFollowing(following, client: auth.client) }
+            HStack(spacing: 12) {
+                Text(model.profile?.nickname ?? author.nickname)
+                    .appFont(.title2)
+                    .foregroundStyle(hasBg ? .white : .primary)
+                if author.id != auth.currentUser?.userId {
+                    FollowButton(relation: model.relation, nickname: author.nickname) { following in
+                        guard auth.isLoggedIn else {
+                            model.actionError = "请先在“我”页面登录账号"
+                            return
                         }
+                        Task { await model.setFollowing(following, client: auth.client) }
                     }
-                }
-
-                if let profile = model.profile {
-                    let ids = [profile.redID.map { "小红书号：\($0)" }, profile.ipLocation.map { "IP属地：\($0)" }]
-                        .compactMap { $0 }
-                    if !ids.isEmpty {
-                        Text(ids.joined(separator: "  ·  "))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    if !profile.bio.isEmpty {
-                        Text(profile.bio)
-                            .font(.callout)
-                            .lineLimit(4)
-                            .textSelection(.enabled)
-                    }
-                    HStack(spacing: 24) {
-                        ForEach(profile.stats, id: \.self) { stat in
-                            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                                Text(stat.count).font(.headline)
-                                Text(stat.name).font(.callout).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.top, 2)
-                } else if let error = model.loadError {
-                    Label(error, systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ProgressView()
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let profile = model.profile {
+                let ids = [profile.redID.map { "小红书号：\($0)" }, profile.ipLocation.map { "IP属地：\($0)" }]
+                    .compactMap { $0 }
+                if !ids.isEmpty {
+                    Text(ids.joined(separator: "  ·  "))
+                        .appFont(.caption)
+                        .foregroundStyle(hasBg ? .white.opacity(0.86) : .secondary)
+                        .textSelection(.enabled)
+                }
+                if !profile.bio.isEmpty {
+                    Text(profile.bio)
+                        .appFont(.callout)
+                        .foregroundStyle(hasBg ? .white.opacity(0.94) : .primary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                        .frame(maxWidth: 620)
+                        .textSelection(.enabled)
+                }
+                HStack(spacing: 28) {
+                    ForEach(profile.stats, id: \.self) { stat in
+                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                            Text(stat.count)
+                                .appFont(.headline)
+                                .foregroundStyle(hasBg ? .white : .primary)
+                            Text(stat.name)
+                                .appFont(.callout)
+                                .foregroundStyle(hasBg ? .white.opacity(0.82) : .secondary)
+                        }
+                    }
+                }
+                .padding(.top, 2)
+            } else if let error = model.loadError {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .appFont(.callout)
+                    .foregroundStyle(hasBg ? .white.opacity(0.82) : .secondary)
+            } else {
+                ProgressView()
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .center)
+        .padding(.horizontal, 28)
+        .padding(.vertical, 24)
+        .frame(minHeight: 200)
+        .background {
+            if let bannerURL {
+                CachedAsyncImage(url: bannerURL, maxPixelSize: 1400, contentMode: .fill) {
+                    Color.primary.opacity(0.05)
+                }
+                .overlay(
+                    LinearGradient(
+                        colors: [.black.opacity(0.28), .black.opacity(0.62)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+            } else {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .fill(Color.primary.opacity(0.04))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    )
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 }
 
@@ -209,7 +269,7 @@ private struct FollowStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.callout.weight(.semibold))
+            .appFont(.calloutMedium)
             .padding(.vertical, 6)
             .padding(.horizontal, 16)
             .foregroundStyle(isFollowing ? Color.secondary : Color.white)

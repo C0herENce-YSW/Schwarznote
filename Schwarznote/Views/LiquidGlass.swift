@@ -6,7 +6,85 @@
 //  .glassProminent button styles) with graceful material fallbacks for earlier deployment targets.
 //
 
+import AppKit
 import SwiftUI
+
+/// Native macOS progressive blur backdrop (渐进模糊):
+/// Layers GPU-accelerated `NSVisualEffectView` with smooth vertical gradient masks and a subtle
+/// background-tone veil so scrolling content dissolves seamlessly underneath floating top controls.
+struct ProgressiveBlurHeaderBackground: View {
+    @Environment(AppearanceSettings.self) private var appearance
+    var height: CGFloat = 88
+
+    var body: some View {
+        ZStack {
+            // Deep top blur layer (strongest at top edge, feathers out around 60%)
+            VisualEffectBackdrop(material: .headerView)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black.opacity(0.92), location: 0.36),
+                            .init(color: .black.opacity(0.35), location: 0.66),
+                            .init(color: .clear, location: 0.92),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+
+            // Secondary softer feathered blur layer extending cleanly to bottom edge
+            VisualEffectBackdrop(material: .hudWindow)
+                .opacity(0.65)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black.opacity(0.65), location: 0.45),
+                            .init(color: .black.opacity(0.18), location: 0.78),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+
+            // Soft global background tone veil so warm paper/custom tones harmonize effortlessly
+            LinearGradient(
+                stops: [
+                    .init(color: appearance.backgroundColor.opacity(0.76), location: 0.0),
+                    .init(color: appearance.backgroundColor.opacity(0.46), location: 0.48),
+                    .init(color: appearance.backgroundColor.opacity(0.12), location: 0.80),
+                    .init(color: appearance.backgroundColor.opacity(0.0), location: 1.0),
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        }
+        .frame(height: height)
+        .frame(maxWidth: .infinity)
+        .allowsHitTesting(false)
+    }
+}
+
+private struct VisualEffectBackdrop: NSViewRepresentable {
+    let material: NSVisualEffectView.Material
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = material
+        view.blendingMode = .withinWindow
+        view.state = .active
+        view.isEmphasized = false
+        return view
+    }
+
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        if nsView.material != material {
+            nsView.material = material
+        }
+    }
+}
 
 /// Wraps sibling Liquid Glass elements in a native `GlassEffectContainer` on macOS 26+
 /// so neighboring glass surfaces dynamically morph and blend.
@@ -83,6 +161,76 @@ extension View {
                 .toolbar(removing: .title)
         } else {
             self.navigationTitle("")
+        }
+    }
+
+    /// Reports whether a `ScrollView` is currently scrolled to its top edge (within 10pt).
+    @ViewBuilder
+    func trackScrollAtTop(_ onChange: @escaping (Bool) -> Void) -> some View {
+        if #available(macOS 15.0, *) {
+            self.onScrollGeometryChange(for: Bool.self) { geo in
+                geo.contentOffset.y <= geo.contentInsets.top + 10
+            } action: { _, isAtTop in
+                onChange(isAtTop)
+            }
+        } else {
+            self
+        }
+    }
+
+    /// Dismisses a macOS modal `.sheet` when the user clicks anywhere on the dimmed parent window
+    /// outside the sheet itself (never interferes with child popovers, menus, or file panels).
+    func dismissSheetOnOutsideClick(_ onDismiss: @escaping () -> Void) -> some View {
+        self.background(SheetOutsideClickDismissView(onDismiss: onDismiss))
+    }
+}
+
+private struct SheetOutsideClickDismissView: NSViewRepresentable {
+    let onDismiss: () -> Void
+
+    func makeNSView(context: Context) -> OutsideClickObserverNSView {
+        let view = OutsideClickObserverNSView()
+        view.onDismiss = onDismiss
+        return view
+    }
+
+    func updateNSView(_ nsView: OutsideClickObserverNSView, context: Context) {
+        nsView.onDismiss = onDismiss
+    }
+
+    final class OutsideClickObserverNSView: NSView {
+        var onDismiss: (() -> Void)?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            teardownMonitor()
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+                guard let self, let sheetWindow = self.window, let parent = sheetWindow.sheetParent else {
+                    return event
+                }
+                // Only dismiss when the click lands directly on the dimmed parent window behind this sheet,
+                // and this sheet is the top-most attached sheet (no nested sheet/panel above it).
+                if event.window === parent, sheetWindow.attachedSheet == nil {
+                    DispatchQueue.main.async {
+                        self.onDismiss?()
+                    }
+                    return nil
+                }
+                return event
+            }
+        }
+
+        private func teardownMonitor() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+        }
+
+        deinit {
+            teardownMonitor()
         }
     }
 }

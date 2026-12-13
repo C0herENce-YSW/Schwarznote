@@ -18,6 +18,7 @@ struct LiveView: View {
     @Environment(AuthModel.self) private var auth
     @Environment(AppNavigation.self) private var navigation
     @Environment(ShortcutCenter.self) private var shortcuts
+    @Environment(PrivacySettings.self) private var privacy
     @State private var feed = Pager<LiveRoom>()
     @State private var activeRoom: LiveRoom?
     @State private var refreshNonce = 0
@@ -25,9 +26,10 @@ struct LiveView: View {
     private let columns = [GridItem(.adaptive(minimum: 205, maximum: 265), spacing: 18)]
 
     private var filteredRooms: [LiveRoom] {
+        let visible = feed.items.filter { !privacy.shouldHide(room: $0) }
         let q = navigation.liveSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return feed.items }
-        return feed.items.filter {
+        guard !q.isEmpty else { return visible }
+        return visible.filter {
             $0.title.localizedCaseInsensitiveContains(q)
                 || $0.host.nickname.localizedCaseInsensitiveContains(q)
                 || $0.id.localizedCaseInsensitiveContains(q)
@@ -96,7 +98,42 @@ struct LiveView: View {
                     }
                     .padding(.horizontal, 20)
                     .padding(.bottom, 20)
-                    .padding(.top, 6)
+                    .padding(.top, 70)
+                }
+                .trackScrollAtTop { atTop in
+                    navigation.isLiveAtTop = atTop
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    GlassContainer(spacing: 8) {
+                        HStack(spacing: 8) {
+                            Button {
+                                withAnimation(.snappy(duration: 0.28)) {
+                                    scroll.scrollTo(ScrollTop.id, anchor: .top)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.up.to.line")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 38, height: 38)
+                                    .contentShape(Circle())
+                                    .liquidGlass(Circle(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help("返回顶部")
+
+                            Button {
+                                refreshNonce += 1
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .frame(width: 38, height: 38)
+                                    .contentShape(Circle())
+                                    .liquidGlass(Circle(), interactive: true)
+                            }
+                            .buttonStyle(.plain)
+                            .help("刷新直播 (⌘R)")
+                        }
+                    }
+                    .padding(22)
                 }
                 .background {
                     if isActive && activeRoom == nil {
@@ -190,10 +227,10 @@ private struct LiveRoomCard: View {
                             .fill(.white)
                             .frame(width: 6, height: 6)
                         Text("直播中")
-                            .font(.caption2.bold())
+                            .appFont(.custom(size: 10.5, bold: true))
                         if let viewers = room.viewerCount, !viewers.isEmpty {
                             Text("· \(viewers)")
-                                .font(.caption2.monospacedDigit())
+                                .appFont(.caption2).monospacedDigit()
                         }
                     }
                     .foregroundStyle(.white)
@@ -273,7 +310,7 @@ private struct LiveRoomDetailView: View {
                             ProgressView()
                                 .controlSize(.large)
                             Text("正在连接直播流…")
-                                .font(.callout)
+                                .appFont(.callout)
                                 .foregroundStyle(.white.opacity(0.85))
                         }
                     } else {
@@ -282,7 +319,7 @@ private struct LiveRoomDetailView: View {
                                 .font(.system(size: 38))
                                 .foregroundStyle(.white.opacity(0.75))
                             Text(loadError ?? "直播间暂时无法播放或已下播")
-                                .font(.callout)
+                                .appFont(.callout)
                                 .foregroundStyle(.white.opacity(0.85))
                                 .multilineTextAlignment(.center)
                                 .frame(maxWidth: 420)
@@ -329,10 +366,10 @@ private struct LiveRoomDetailView: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(displayTitle)
-                        .font(.headline)
+                        .appFont(.headline)
                         .lineLimit(1)
                     Text(displayHost.nickname)
-                        .font(.caption)
+                        .appFont(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -342,11 +379,11 @@ private struct LiveRoomDetailView: View {
                         .fill(Color.accentColor)
                         .frame(width: 7, height: 7)
                     Text("LIVE")
-                        .font(.caption2.bold())
+                        .appFont(.custom(size: 10.5, bold: true))
                         .foregroundStyle(Color.accentColor)
                     if let viewers = displayViewers, !viewers.isEmpty {
                         Text("· \(viewers)")
-                            .font(.caption2.monospacedDigit())
+                            .appFont(.caption2).monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
                 }

@@ -68,19 +68,56 @@ struct RichNoteText: View {
     var emojiSize: CGFloat = 18
     let onOpenLink: (NoteLink) -> Void
 
-    @State private var emojiStore = XHSEmojiStore.shared
+    /// Pre-compiled regex for the common case (no custom tags/mentions), avoiding per-row compilation.
+    private static let baseRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"#([^#\r\n]+)\[话题\]#|\[[^\[\]\r\n]{1,12}\]|@([^\s@#.,!?;:，。！？；：、（）()【】\[\]]{1,30})"#,
+        options: []
+    )
+
+    private final class SegmentBox: NSObject {
+        let segments: [Segment]
+        let hasEmoji: Bool
+        init(segments: [Segment]) {
+            self.segments = segments
+            self.hasEmoji = segments.contains {
+                if case .emoji = $0 { return true }
+                return false
+            }
+        }
+    }
+
+    private static let segmentCache: NSCache<NSString, SegmentBox> = {
+        let cache = NSCache<NSString, SegmentBox>()
+        cache.countLimit = 400
+        return cache
+    }()
 
     var body: some View {
-        let _ = emojiStore.revision
-        composedText
-            .textSelection(.enabled)
-            .environment(\.openURL, OpenURLAction { url in
-                if let link = NoteLink(url: url) {
-                    onOpenLink(link)
-                    return .handled
-                }
-                return .systemAction
-            })
+        // Ultra-fast path for plain comments with no special tokens, tags, or reply prefix.
+        if tags.isEmpty, replyPrefix == nil,
+           !rawText.contains("#"), !rawText.contains("["), !rawText.contains("@")
+        {
+            Text(rawText)
+                .textSelection(.enabled)
+        } else {
+            let box = Self.cachedSegments(
+                rawText: rawText,
+                tags: tags,
+                mentions: mentions,
+                replyPrefix: replyPrefix
+            )
+            // Only subscribe to emojiStore.revision when this text actually contains official emojis.
+            let _ = box.hasEmoji ? XHSEmojiStore.shared.revision : 0
+            Self.composeText(from: box.segments, emojiSize: emojiSize)
+                .textSelection(.enabled)
+                .environment(\.openURL, OpenURLAction { url in
+                    if let link = NoteLink(url: url) {
+                        onOpenLink(link)
+                        return .handled
+                    }
+                    return .systemAction
+                })
+        }
     }
 
     private enum Segment {
@@ -88,13 +125,8 @@ struct RichNoteText: View {
         case emoji(String)
     }
 
-    private var composedText: Text {
-        let segments = Self.buildSegments(
-            rawText: rawText,
-            tags: tags,
-            mentions: mentions,
-            replyPrefix: replyPrefix
-        )
+    private static func composeText(from segments: [Segment], emojiSize: CGFloat) -> Text {
+        let emojiStore = XHSEmojiStore.shared
         var combined = Text("")
         for segment in segments {
             switch segment {
@@ -109,6 +141,32 @@ struct RichNoteText: View {
             }
         }
         return combined
+    }
+
+    private static func cachedSegments(
+        rawText: String,
+        tags: [NoteTag],
+        mentions: [Author],
+        replyPrefix: (nickname: String, author: Author?)?
+    ) -> SegmentBox {
+        let key: NSString
+        if tags.isEmpty && mentions.isEmpty && replyPrefix == nil {
+            key = rawText as NSString
+        } else {
+            let tagKey = tags.map(\.name).joined(separator: ",")
+            let mentionKey = mentions.map { "\($0.id):\($0.nickname)" }.joined(separator: ",")
+            let replyKey = replyPrefix.map { "\($0.nickname):\($0.author?.id ?? "")" } ?? ""
+            key = "\(rawText)\u{1F}\(tagKey)\u{1F}\(mentionKey)\u{1F}\(replyKey)" as NSString
+        }
+
+        if let cached = segmentCache.object(forKey: key) {
+            return cached
+        }
+        let built = SegmentBox(
+            segments: buildSegments(rawText: rawText, tags: tags, mentions: mentions, replyPrefix: replyPrefix)
+        )
+        segmentCache.setObject(built, forKey: key)
+        return built
     }
 
     private static func buildSegments(
@@ -145,12 +203,6 @@ struct RichNoteText: View {
             buffer.append(colon)
         }
 
-        // Build ordered regex matching:
-        // 1. `#topic[话题]#`
-        // 2. Official Xiaohongshu emoji tokens `[xxx]`
-        // 3. Known `@nickname` from `mentions` (longest first)
-        // 4. Known `#tagName` from `tags` (longest first, when not followed by `[话题]#`)
-        // 5. Fallback `@username` pattern
         let sortedMentions = mentions
             .filter { !$0.nickname.isEmpty }
             .sorted { $0.nickname.count > $1.nickname.count }
@@ -161,22 +213,26 @@ struct RichNoteText: View {
             .filter { !$0.isEmpty }
             .sorted { $0.count > $1.count }
 
-        var patterns: [String] = [
-            #"#([^#\r\n]+)\[话题\]#"#,
-            #"\[[^\[\]\r\n]{1,12}\]"#,
-        ]
-        for author in sortedMentions {
-            patterns.append("@" + NSRegularExpression.escapedPattern(for: author.nickname))
+        let regex: NSRegularExpression?
+        if sortedMentions.isEmpty && sortedTags.isEmpty {
+            regex = baseRegex
+        } else {
+            var patterns: [String] = [
+                #"#([^#\r\n]+)\[话题\]#"#,
+                #"\[[^\[\]\r\n]{1,12}\]"#,
+            ]
+            for author in sortedMentions {
+                patterns.append("@" + NSRegularExpression.escapedPattern(for: author.nickname))
+            }
+            for tagName in sortedTags {
+                patterns.append("#" + NSRegularExpression.escapedPattern(for: tagName) + #"(?!\[话题\]#)"#)
+            }
+            patterns.append(#"@([^\s@#.,!?;:，。！？；：、（）()【】\[\]]{1,30})"#)
+            regex = try? NSRegularExpression(pattern: patterns.joined(separator: "|"), options: [])
         }
-        for tagName in sortedTags {
-            patterns.append("#" + NSRegularExpression.escapedPattern(for: tagName) + #"(?!\[话题\]#)"#)
-        }
-        patterns.append(#"@([^\s@#.,!?;:，。！？；：、（）()【】\[\]]{1,30})"#)
-
-        let combined = patterns.joined(separator: "|")
         var seenTopics: Set<String> = []
 
-        if let regex = try? NSRegularExpression(pattern: combined, options: []) {
+        if let regex {
             let nsText = rawText as NSString
             let fullRange = NSRange(location: 0, length: nsText.length)
             var cursor = 0
@@ -288,7 +344,7 @@ struct TopicSearchSheet: View {
             VStack(spacing: 0) {
                 HStack(spacing: 14) {
                     Text(query.title)
-                        .font(.title3.bold())
+                        .appFont(.title3Bold)
                         .lineLimit(1)
 
                     Spacer()
@@ -345,6 +401,7 @@ struct TopicSearchSheet: View {
         }
         .frame(minWidth: 900, idealWidth: 1040, minHeight: 620, idealHeight: 720)
         .background(appearance.backgroundColor)
+        .dismissSheetOnOutsideClick { dismiss() }
         .task(id: "\(query.id)-\(model.sort.rawValue)-\(model.noteType.rawValue)") {
             model.scope = query.scope
             await model.search(query.keyword, client: auth.client)
@@ -423,14 +480,14 @@ struct TopicSearchSheet: View {
                         AvatarView(author: user.author, size: 48)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(user.author.nickname)
-                                .font(.headline)
+                                .appFont(.headline)
                                 .lineLimit(1)
                             let details = [user.redID.map { "小红书号：\($0)" },
                                            user.fans.map { "粉丝 \($0)" },
                                            user.noteCount.map { "笔记 \($0)" }].compactMap { $0 }
                             if !details.isEmpty {
                                 Text(details.joined(separator: "  ·  "))
-                                    .font(.caption)
+                                    .appFont(.caption)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
