@@ -64,6 +64,14 @@ nonisolated struct ChatMessage: Identifiable, Hashable, Sendable, Decodable {
     let time: Date?
     let content: MessageContent
 
+    init(id: String, storeID: Int, senderID: String, time: Date?, content: MessageContent) {
+        self.id = id
+        self.storeID = storeID
+        self.senderID = senderID
+        self.time = time
+        self.content = content
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         storeID = Int(c.double("store_id", "storeId") ?? 0)
@@ -79,10 +87,11 @@ nonisolated struct ChatMessage: Identifiable, Hashable, Sendable, Decodable {
 nonisolated enum MessageContent: Hashable, Sendable {
     case text(String)
     case image(URL?)
+    case video(coverURL: URL?, videoURL: URL?)
     case card(ChatCard)
     /// System line such as "你撤回了一条消息".
     case hint(String)
-    /// A type the TV can't show; carries a short label like "[语音]".
+    /// A type we can't show natively yet; carries a short label like "[语音]".
     case unsupported(String)
 
     init(raw: String?) {
@@ -102,9 +111,17 @@ nonisolated enum MessageContent: Hashable, Sendable {
             let link = (inner["link"] as? String).flatMap(SharedNoteLink.init)
             self = .card(ChatCard(title: title, imageURL: Self.url(in: inner), note: link))
         case 4, 5, 10: self = .hint(Self.string(in: inner, "content", "text", "desc").nonEmpty ?? content)
-        case 7: self = .unsupported("[表情]")
+        case 7, 13, 16:
+            if let img = Self.url(in: inner) {
+                self = .image(img)
+            } else {
+                self = .unsupported("[表情]")
+            }
         case 9: self = .unsupported("[语音]")
-        case 11: self = .unsupported("[视频]")
+        case 11:
+            let cover = Self.url(in: inner, keys: ["cover", "coverUrl", "cover_url", "thumbnail", "image"])
+            let video = Self.url(in: inner, keys: ["videoUrl", "video_url", "playUrl", "play_url", "url", "link"])
+            self = .video(coverURL: cover, videoURL: video)
         default: self = .unsupported("[暂不支持的消息]")
         }
     }
@@ -114,6 +131,7 @@ nonisolated enum MessageContent: Hashable, Sendable {
         switch self {
         case .text(let text), .hint(let text), .unsupported(let text): text
         case .image: "[图片]"
+        case .video: "[视频]"
         case .card(let card): card.title.isEmpty ? "[卡片]" : "[卡片] \(card.title)"
         }
     }
@@ -135,16 +153,18 @@ nonisolated enum MessageContent: Hashable, Sendable {
         keys.lazy.compactMap { object[$0] as? String }.first { !$0.isEmpty } ?? ""
     }
 
-    /// The first image URL in a payload, searching nested objects too. Only web URLs count:
-    /// `link` is usually an app deep link such as `xhsdiscover://item/…`.
-    private static func url(in object: [String: Any]) -> URL? {
-        for key in ["image", "cover", "url", "thumbnail", "original", "link"] {
+    /// The first web URL in a payload, searching nested objects too.
+    private static func url(
+        in object: [String: Any],
+        keys: [String] = ["image", "cover", "url", "thumbnail", "original", "link"]
+    ) -> URL? {
+        for key in keys {
             if let value = object[key] as? String, let url = URL(webImage: value),
                url.scheme == "https" { return url }
         }
         for value in object.values {
-            if let nested = value as? [String: Any], let url = url(in: nested) { return url }
-            if let list = value as? [[String: Any]], let first = list.first, let url = url(in: first) { return url }
+            if let nested = value as? [String: Any], let url = url(in: nested, keys: keys) { return url }
+            if let list = value as? [[String: Any]], let first = list.first, let url = url(in: first, keys: keys) { return url }
         }
         return nil
     }

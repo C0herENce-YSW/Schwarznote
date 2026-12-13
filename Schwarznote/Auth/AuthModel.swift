@@ -97,6 +97,7 @@ final class AuthModel {
     func logOut() {
         store.clear()
         WebSigner.shared.reset()
+        WebChatSender.shared.reset()
         Task {
             await WebPage.deleteCookies(named: SessionStore.sessionCookieName, for: region.siteDomain)
         }

@@ -284,7 +284,7 @@ struct TopicSearchSheet: View {
     private let userColumns = [GridItem(.adaptive(minimum: 320, maximum: 480), spacing: 14)]
 
     var body: some View {
-        SecondaryPageContainer(item: selectedNote) {
+        SecondaryPageContainer(item: selectedNote, hidesTopBar: false) {
             VStack(spacing: 0) {
                 HStack(spacing: 14) {
                     Text(query.title)

@@ -257,7 +257,7 @@ struct NoteLayoutSettingsView: View {
             }
         }
         .padding(.horizontal, 20)
-        .padding(.vertical, 12)
+        .padding(.vertical, 10)
     }
 
     private var modePickerSection: some View {

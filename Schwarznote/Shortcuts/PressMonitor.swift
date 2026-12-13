@@ -81,7 +81,7 @@ struct PressMonitor: NSViewRepresentable {
 
         private func isEditingText() -> Bool {
             guard let responder = NSApp.keyWindow?.firstResponder else { return false }
-            return responder is NSTextView || responder is NSTextField
+            return responder is NSText || responder is NSTextView || responder is NSTextField
         }
 
         deinit {

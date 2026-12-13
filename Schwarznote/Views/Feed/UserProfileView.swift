@@ -18,7 +18,7 @@ struct UserProfileView: View {
     private let columns = [GridItem(.adaptive(minimum: 185, maximum: 240), spacing: 16)]
 
     var body: some View {
-        SecondaryPageContainer(item: selectedNote) {
+        SecondaryPageContainer(item: selectedNote, hidesTopBar: false) {
             VStack(spacing: 0) {
                 HStack {
                     Text(model.profile?.nickname ?? author.nickname)

@@ -23,6 +23,8 @@ struct NoteDetailView: View {
     @State private var showsMediaFullScreen = false
     @State private var showingSharePopover = false
     @State private var showingEmojiPicker = false
+    @State private var showingMentionPicker = false
+    @State private var mentionedUsers: [Author] = []
     @State private var copiedFeedback = false
     @FocusState private var composerFocused: Bool
     private let focusComposerOnOpen: Bool
@@ -421,14 +423,36 @@ struct NoteDetailView: View {
 
             GlassContainer(spacing: 8) {
                 HStack(spacing: 8) {
-                    // Comment input pill with inline Xiaohongshu emoji picker & send button
+                    // Comment input pill with inline @mention, Xiaohongshu emoji picker & send button
                     HStack(spacing: 6) {
                         TextField(replyTarget.map { "回复 \($0.author.nickname)…" } ?? "说点什么…", text: $draft)
                             .textFieldStyle(.plain)
                             .focused($composerFocused)
+                            .onChange(of: draft) { oldValue, newValue in
+                                if newValue.count == oldValue.count + 1, newValue.hasSuffix("@") {
+                                    showingMentionPicker = true
+                                }
+                            }
                             .onSubmit(send)
 
                         Button {
+                            showingEmojiPicker = false
+                            showingMentionPicker.toggle()
+                        } label: {
+                            Image(systemName: "at")
+                                .font(.callout.weight(.medium))
+                                .foregroundStyle(showingMentionPicker ? Color(nsColor: .controlAccentColor) : .secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("@提及用户")
+                        .popover(isPresented: $showingMentionPicker, arrowEdge: .top) {
+                            MentionUserPicker(suggested: suggestedMentionUsers) { user in
+                                insertMention(user)
+                            }
+                        }
+
+                        Button {
+                            showingMentionPicker = false
                             showingEmojiPicker.toggle()
                         } label: {
                             Image(systemName: "face.smiling")
@@ -580,16 +604,163 @@ struct NoteDetailView: View {
         Task { await action() }
     }
 
+    private var suggestedMentionUsers: [Author] {
+        var result: [Author] = []
+        var seen: Set<String> = []
+        func append(_ user: Author) {
+            guard !user.id.isEmpty, !user.nickname.isEmpty, seen.insert(user.id).inserted else { return }
+            result.append(user)
+        }
+        append(author)
+        for comment in model.comments.items.prefix(15) {
+            append(comment.author)
+            for reply in comment.replies.prefix(5) {
+                append(reply.author)
+            }
+        }
+        return result
+    }
+
+    private func insertMention(_ user: Author) {
+        if !mentionedUsers.contains(where: { $0.id == user.id }) {
+            mentionedUsers.append(user)
+        }
+        if draft.hasSuffix("@") {
+            draft += "\(user.nickname) "
+        } else {
+            let needsSpace = !draft.isEmpty && !draft.hasSuffix(" ")
+            draft += "\(needsSpace ? " " : "")@\(user.nickname) "
+        }
+        showingMentionPicker = false
+        composerFocused = true
+    }
+
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         showingEmojiPicker = false
+        showingMentionPicker = false
         let target = replyTarget
+        let activeMentions = mentionedUsers.filter { text.contains("@\($0.nickname)") }
         requireLogin {
-            if await model.post(text, replyingTo: target, client: auth.client) {
+            if await model.post(text, replyingTo: target, atUsers: activeMentions, client: auth.client) {
                 draft = ""
                 replyTarget = nil
+                mentionedUsers = []
                 composerFocused = false
+            }
+        }
+    }
+}
+
+/// Popover picker for @mentioning users in comments: shows recent contacts, note participants,
+/// and live Xiaohongshu user search.
+private struct MentionUserPicker: View {
+    let suggested: [Author]
+    let onSelect: (Author) -> Void
+
+    @Environment(AuthModel.self) private var auth
+    @State private var query = ""
+    @State private var friends: [Author] = []
+    @State private var searchResults: [Author] = []
+    @State private var isSearching = false
+
+    private var displayedUsers: [Author] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            return searchResults
+        }
+        var combined: [Author] = []
+        var seen: Set<String> = []
+        for user in suggested + friends {
+            if !user.id.isEmpty, seen.insert(user.id).inserted {
+                combined.append(user)
+            }
+        }
+        return combined
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                TextField("搜索要 @ 的用户…", text: $query)
+                    .textFieldStyle(.plain)
+                    .font(.callout)
+                if !query.isEmpty {
+                    Button { query = "" } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .liquidGlass(Capsule(), interactive: true)
+            .padding(10)
+
+            Divider()
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 4) {
+                    if isSearching {
+                        ProgressView()
+                            .controlSize(.small)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 16)
+                    } else if displayedUsers.isEmpty {
+                        Text(query.isEmpty ? "输入昵称搜索要 @ 的用户" : "未找到匹配的用户")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 20)
+                    } else {
+                        ForEach(displayedUsers.prefix(20), id: \.id) { user in
+                            Button {
+                                onSelect(user)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    AvatarView(author: user, size: 28)
+                                    Text(user.nickname)
+                                        .font(.callout)
+                                        .lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .contentShape(RoundedRectangle(cornerRadius: 8))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .padding(6)
+            }
+        }
+        .frame(width: 280, height: 260)
+        .task {
+            guard auth.isLoggedIn, friends.isEmpty else { return }
+            if let page = try? await auth.client.chats(cursor: "") {
+                friends = page.items.filter { !$0.isOfficial }.map(\.user)
+            }
+        }
+        .task(id: query) {
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else {
+                searchResults = []
+                isSearching = false
+                return
+            }
+            isSearching = true
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            defer { isSearching = false }
+            let sid = String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(21))
+            if let page = try? await auth.client.searchUsers(keyword: trimmed, page: 1, searchID: sid) {
+                searchResults = page.items.map(\.author)
             }
         }
     }

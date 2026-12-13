@@ -256,6 +256,22 @@ final class XHSClient {
         return .init(items: page.notes, cursor: page.cursor, hasMore: page.hasMore)
     }
 
+    /// The user's collected notes (收藏).
+    func userCollectedNotes(id: String, cursor: String) async throws -> Pager<Note>.Page {
+        let page: UserNotesPage = try await get("/api/sns/web/v2/note/collect/page" + Self.query([
+            "num": "30", "cursor": cursor, "user_id": id, "image_formats": "jpg,webp,avif",
+        ]))
+        return .init(items: page.notes, cursor: page.cursor, hasMore: page.hasMore)
+    }
+
+    /// The user's liked notes (赞过).
+    func userLikedNotes(id: String, cursor: String) async throws -> Pager<Note>.Page {
+        let page: UserNotesPage = try await get("/api/sns/web/v1/note/like/page" + Self.query([
+            "num": "30", "cursor": cursor, "user_id": id, "image_formats": "jpg,webp,avif",
+        ]))
+        return .init(items: page.notes, cursor: page.cursor, hasMore: page.hasMore)
+    }
+
     /// Follows or unfollows a user and returns the new relation.
     func setFollowing(_ following: Bool, userID: String, current: FollowRelation) async throws -> FollowRelation {
         let path = following ? "/api/sns/web/v1/user/follow" : "/api/sns/web/v1/user/unfollow"
@@ -289,8 +305,16 @@ final class XHSClient {
     }
 
     /// Posts a comment on the note, or a reply when `replyTo` is a comment ID.
-    func postComment(noteID: String, content: String, replyTo: String?) async throws -> Comment {
-        var body: [String: Any] = ["note_id": noteID, "content": content, "at_users": [Any]()]
+    func postComment(
+        noteID: String,
+        content: String,
+        replyTo: String?,
+        atUsers: [Author] = []
+    ) async throws -> Comment {
+        let encodedAtUsers: [[String: String]] = atUsers
+            .filter { !$0.id.isEmpty && !$0.nickname.isEmpty }
+            .map { ["user_id": $0.id, "nickname": $0.nickname] }
+        var body: [String: Any] = ["note_id": noteID, "content": content, "at_users": encodedAtUsers]
         if let replyTo { body["target_comment_id"] = replyTo }
         let payload: CommentPostPayload = try await post("/api/sns/web/v1/comment/post", body: body)
         return payload.comment

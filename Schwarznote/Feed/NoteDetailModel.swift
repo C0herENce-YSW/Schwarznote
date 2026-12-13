@@ -120,9 +120,14 @@ final class NoteDetailModel: Identifiable {
     }
 
     /// Returns true when the comment was posted.
-    func post(_ text: String, replyingTo target: Comment?, client: XHSClient) async -> Bool {
+    func post(_ text: String, replyingTo target: Comment?, atUsers: [Author] = [], client: XHSClient) async -> Bool {
         do {
-            let comment = try await client.postComment(noteID: note.id, content: text, replyTo: target?.id)
+            let comment = try await client.postComment(
+                noteID: note.id,
+                content: text,
+                replyTo: target?.id,
+                atUsers: atUsers
+            )
             if let target {
                 comments.update(rootID(of: target.id)) { $0.replies.append(comment) }
             } else {

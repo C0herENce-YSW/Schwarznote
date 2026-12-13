@@ -35,7 +35,7 @@ struct SharedContentViewer: View {
     private var index: Int? { items.firstIndex { $0.id == currentID } }
 
     var body: some View {
-        SecondaryPageContainer(item: commenting) {
+        SecondaryPageContainer(item: commenting, hidesTopBar: false) {
             VStack(spacing: 0) {
                 topBar
                 Divider()

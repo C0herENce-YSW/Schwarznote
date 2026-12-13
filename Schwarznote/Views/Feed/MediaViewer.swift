@@ -236,7 +236,8 @@ struct MediaViewer: View {
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .liquidGlass(Capsule(), tint: Color.black.opacity(0.48))
-                .padding(14)
+                .padding(.top, 36)
+                .padding(.leading, 14)
         }
     }
 

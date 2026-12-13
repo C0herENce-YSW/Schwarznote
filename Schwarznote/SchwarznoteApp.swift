@@ -11,13 +11,31 @@ import SwiftUI
 /// Shared top-level tab navigation so menu commands and child views (e.g. "去登录") can switch tabs.
 @Observable
 final class AppNavigation {
-    var selection: MainView.TabID = UserDefaults.standard.string(forKey: "selectedTab")
-        .flatMap(MainView.TabID.init(rawValue:)) ?? .explore
-    var exploreChannel: Channel = .recommend
-    var liveCategories: [LiveCategory] = LiveCategory.fallbackCategories
-    var liveCategory: LiveCategory = .recommend
+    var selection: MainView.TabID = {
+        let saved = UserDefaults.standard.string(forKey: "selectedTab")
+            .flatMap(MainView.TabID.init(rawValue:)) ?? .explore
+        switch saved {
+        case .explore, .live, .messages, .publish: return saved
+        case .search, .settings, .me: return .explore
+        }
+    }()
     var publishSection: PublishSection = .imageText
     var pendingDraftToEdit: PublishDraft?
+    /// Tracks active secondary pages so the top navigation bar hides cleanly when pushed.
+    var secondaryPageDepth = 0
+    var isInSecondaryPage: Bool { secondaryPageDepth > 0 }
+    /// Presents "我的账号主页" as a full-window secondary page when clicking "我" (or ⌘5).
+    var showingAccountPage = false
+    /// Incremented by ⌘F to focus the active page's top search bar.
+    var focusSearchNonce = 0
+    /// Shared search bar state rendered in the single top navigation row for 发现 and 直播.
+    var exploreSearchText = ""
+    var exploreSearchSubmitNonce = 0
+    var liveSearchText = ""
+    var liveSearchSubmitNonce = 0
+    /// Triggered by the top bar's circular scroll-to-top and refresh buttons.
+    var scrollToTopNonce = 0
+    var refreshNonce = 0
 }
 
 @main
@@ -44,22 +62,52 @@ struct SchwarznoteApp: App {
         .defaultSize(width: 1280, height: 820)
         .commands {
             CommandMenu("导航") {
-                Button("发现") { navigation.selection = .explore }
-                    .keyboardShortcut("1", modifiers: .command)
-                Button("直播") { navigation.selection = .live }
-                    .keyboardShortcut("2", modifiers: .command)
-                Button("发布") { navigation.selection = .publish }
-                    .keyboardShortcut("3", modifiers: .command)
-                Button("搜索") { navigation.selection = .search }
-                    .keyboardShortcut("4", modifiers: .command)
-                Button("消息") { navigation.selection = .messages }
-                    .keyboardShortcut("5", modifiers: .command)
-                Button("我") { navigation.selection = .me }
-                    .keyboardShortcut("6", modifiers: .command)
+                Button("发现") {
+                    navigation.showingAccountPage = false
+                    navigation.selection = .explore
+                }
+                .keyboardShortcut("1", modifiers: .command)
+                Button("直播") {
+                    navigation.showingAccountPage = false
+                    navigation.selection = .live
+                }
+                .keyboardShortcut("2", modifiers: .command)
+                Button("消息") {
+                    navigation.showingAccountPage = false
+                    navigation.selection = .messages
+                }
+                .keyboardShortcut("3", modifiers: .command)
+                Button("发布") {
+                    navigation.showingAccountPage = false
+                    navigation.selection = .publish
+                }
+                .keyboardShortcut("4", modifiers: .command)
+                Button("我的主页") {
+                    navigation.showingAccountPage.toggle()
+                }
+                .keyboardShortcut("5", modifiers: .command)
                 Divider()
-                Button("设置") { navigation.selection = .settings }
-                    .keyboardShortcut(",", modifiers: .command)
+                Button("搜索") {
+                    navigation.showingAccountPage = false
+                    if navigation.selection != .explore && navigation.selection != .live {
+                        navigation.selection = .explore
+                    }
+                    navigation.focusSearchNonce += 1
+                }
+                .keyboardShortcut("f", modifiers: .command)
             }
+        }
+
+        Settings {
+            SettingsView()
+                .frame(minWidth: 740, idealWidth: 820, minHeight: 580, idealHeight: 680)
+                .environment(auth)
+                .environment(shortcuts)
+                .environment(navigation)
+                .environment(layoutSettings)
+                .environment(appearance)
+                .environment(\.font, appearance.font(.body))
+                .background(appearance.backgroundColor)
         }
     }
 }

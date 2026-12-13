@@ -98,7 +98,9 @@ struct SecondaryPageFlag: Identifiable {
 /// - Captures `item` directly in `if let item` so both push and pop slide smoothly without vanishing
 struct SecondaryPageContainer<Item: Identifiable, Root: View, Detail: View>: View {
     @Environment(AppearanceSettings.self) private var appearance
+    @Environment(AppNavigation.self) private var navigation
     let item: Item?
+    let hidesTopBar: Bool
     @ViewBuilder let root: () -> Root
     @ViewBuilder let detail: (Item) -> Detail
 
@@ -106,20 +108,24 @@ struct SecondaryPageContainer<Item: Identifiable, Root: View, Detail: View>: Vie
 
     init(
         item: Item?,
+        hidesTopBar: Bool = true,
         @ViewBuilder root: @escaping () -> Root,
         @ViewBuilder detail: @escaping (Item) -> Detail
     ) {
         self.item = item
+        self.hidesTopBar = hidesTopBar
         self.root = root
         self.detail = detail
     }
 
     init(
         isShowingDetail: Bool,
+        hidesTopBar: Bool = true,
         @ViewBuilder root: @escaping () -> Root,
         @ViewBuilder detail: @escaping () -> Detail
     ) where Item == SecondaryPageFlag {
         self.item = isShowingDetail ? SecondaryPageFlag() : nil
+        self.hidesTopBar = hidesTopBar
         self.root = root
         self.detail = { _ in detail() }
     }
@@ -148,5 +154,18 @@ struct SecondaryPageContainer<Item: Identifiable, Root: View, Detail: View>: Vie
         }
         .clipped()
         .animation(.snappy(duration: 0.28, extraBounce: 0), value: isShowingDetail)
+        .onChange(of: isShowingDetail) { oldValue, newValue in
+            guard hidesTopBar else { return }
+            if !oldValue && newValue {
+                navigation.secondaryPageDepth += 1
+            } else if oldValue && !newValue {
+                navigation.secondaryPageDepth = max(0, navigation.secondaryPageDepth - 1)
+            }
+        }
+        .onDisappear {
+            if hidesTopBar && isShowingDetail {
+                navigation.secondaryPageDepth = max(0, navigation.secondaryPageDepth - 1)
+            }
+        }
     }
 }

@@ -7,14 +7,13 @@ import AppKit
 import SwiftUI
 
 /// One note in the grid: cover, title, author and an interactive like button.
-/// Clicking the cover/title/author opens the note; clicking the heart toggles like directly.
+/// Uses downsampled CachedAsyncImage and lightweight GPU layers for locked 120Hz scrolling.
 struct NoteCard: View {
     let note: Note
     var onOpen: (() -> Void)? = nil
     var onToggleLike: (() -> Void)? = nil
 
     @State private var isCardHovered = false
-    @State private var isLikeHovered = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -32,7 +31,7 @@ struct NoteCard: View {
                                     .font(.caption.weight(.bold))
                                     .foregroundStyle(.white)
                                     .frame(width: 26, height: 26)
-                                    .liquidGlass(Circle(), clear: true)
+                                    .background(Color.black.opacity(0.45), in: Circle())
                                     .padding(10)
                             }
                         }
@@ -71,15 +70,12 @@ struct NoteCard: View {
                         likeLabel
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
-                            .contentShape(Capsule())
-                            .liquidGlass(
-                                Capsule(),
-                                tint: note.liked ? Color.accentColor.opacity(0.2) : nil,
-                                interactive: true
+                            .background(
+                                Capsule().fill(note.liked ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05))
                             )
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .onHover { isLikeHovered = $0 }
                     .help(note.liked ? "取消点赞" : "点赞")
                 } else {
                     likeLabel
@@ -89,15 +85,13 @@ struct NoteCard: View {
             .padding(.top, 6)
             .padding(.bottom, 10)
         }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.76))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .liquidGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
-        .shadow(
-            color: .black.opacity(isCardHovered ? 0.16 : 0.06),
-            radius: isCardHovered ? 12 : 4,
-            y: isCardHovered ? 4 : 2
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(isCardHovered ? 0.2 : 0.08), lineWidth: 1)
         )
-        .scaleEffect(isCardHovered ? 1.012 : 1)
-        .animation(.easeOut(duration: 0.15), value: isCardHovered)
+        .compositingGroup()
         .onHover { isCardHovered = $0 }
     }
 
@@ -111,37 +105,32 @@ struct NoteCard: View {
                 .foregroundStyle(note.liked ? Color.accentColor : .secondary)
                 .monospacedDigit()
         }
-        .animation(.easeOut(duration: 0.15), value: note.liked)
     }
 }
 
-/// Interactive desktop button style for card-like buttons (live cards, user search cards).
+/// Lightweight interactive desktop button style for scrolling cards (zero shadow/layout jank at 120Hz).
 struct NoteCardButtonStyle: ButtonStyle {
     @State private var isHovered = false
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .shadow(
-                color: .black.opacity(isHovered ? 0.16 : 0.06),
-                radius: isHovered ? 12 : 4,
-                y: isHovered ? 4 : 2
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(isHovered ? 0.2 : 0), lineWidth: 1)
+                    .allowsHitTesting(false)
             )
-            .scaleEffect(configuration.isPressed ? 0.985 : (isHovered ? 1.012 : 1))
-            .animation(.easeOut(duration: 0.15), value: isHovered)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+            .opacity(configuration.isPressed ? 0.88 : 1)
             .onHover { isHovered = $0 }
     }
 }
 
-/// Cover image, with a tinted placeholder while it loads.
+/// Cover image with off-main-thread downsampling cache and tinted placeholder while loading.
 struct NoteCover: View {
     let note: Note
 
     var body: some View {
         if let url = note.coverURL {
-            AsyncImage(url: url) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
+            CachedAsyncImage(url: url, maxPixelSize: 520, contentMode: .fill) {
                 placeholder
             }
             .clipped()
@@ -179,7 +168,9 @@ struct AvatarView: View {
     var body: some View {
         Group {
             if let url = author.avatarURL {
-                AsyncImage(url: url) { $0.resizable().scaledToFill() } placeholder: { fallback }
+                CachedAsyncImage(url: url, maxPixelSize: max(Int(size * 2), 64), contentMode: .fill) {
+                    fallback
+                }
             } else {
                 fallback
             }

@@ -24,6 +24,23 @@ struct LiveView: View {
 
     private let columns = [GridItem(.adaptive(minimum: 205, maximum: 265), spacing: 18)]
 
+    private var filteredRooms: [LiveRoom] {
+        let q = navigation.liveSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return feed.items }
+        return feed.items.filter {
+            $0.title.localizedCaseInsensitiveContains(q)
+                || $0.host.nickname.localizedCaseInsensitiveContains(q)
+                || $0.id.localizedCaseInsensitiveContains(q)
+        }
+    }
+
+    private var looksLikeDirectRoom: Bool {
+        let q = navigation.liveSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return false }
+        return q.contains("xiaohongshu.com") || q.contains("xhslink.com")
+            || (q.count >= 6 && q.allSatisfy { $0.isNumber })
+    }
+
     var body: some View {
         SecondaryPageContainer(item: activeRoom) {
             ScrollViewReader { scroll in
@@ -35,18 +52,32 @@ struct LiveView: View {
 
                         if feed.items.isEmpty, let error = feed.error {
                             ErrorView(message: error) { await reloadSquare() }
-                        } else if feed.items.isEmpty, !feed.isLoading {
-                            ContentUnavailableView(
-                                "暂无直播内容",
-                                systemImage: "dot.radiowaves.left.and.right",
-                                description: Text("当前分类暂无正在直播的房间，试试切换分类或点击右下角刷新")
-                            )
+                        } else if filteredRooms.isEmpty, !feed.isLoading {
+                            ContentUnavailableView {
+                                Label(
+                                    navigation.liveSearchText.isEmpty ? "暂无直播内容" : "未找到匹配的直播间",
+                                    systemImage: "dot.radiowaves.left.and.right"
+                                )
+                            } description: {
+                                Text(
+                                    navigation.liveSearchText.isEmpty
+                                        ? "当前暂无正在直播的房间，试试刷新或直接输入直播间号进入"
+                                        : "可按回车直接进入输入的直播间号或直播链接"
+                                )
+                            } actions: {
+                                if !navigation.liveSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    Button("尝试直接进入直播间") {
+                                        openDirectRoom()
+                                    }
+                                    .liquidGlassButton(prominent: true)
+                                }
+                            }
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 64)
                         }
 
                         LazyVGrid(columns: columns, spacing: 20) {
-                            ForEach(feed.items) { room in
+                            ForEach(filteredRooms) { room in
                                 Button {
                                     activeRoom = room
                                 } label: {
@@ -63,39 +94,9 @@ struct LiveView: View {
                                 .padding(.vertical, 16)
                         }
                     }
-                    .padding(20)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    GlassContainer(spacing: 10) {
-                        VStack(spacing: 10) {
-                            Button {
-                                withAnimation(.snappy(duration: 0.28)) {
-                                    scroll.scrollTo(ScrollTop.id, anchor: .top)
-                                }
-                            } label: {
-                                Image(systemName: "arrow.up.to.line")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .frame(width: 38, height: 38)
-                                    .contentShape(Circle())
-                                    .liquidGlass(Circle(), interactive: true)
-                            }
-                            .buttonStyle(.plain)
-                            .help("返回顶部")
-
-                            Button {
-                                refreshNonce += 1
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .frame(width: 38, height: 38)
-                                    .contentShape(Circle())
-                                    .liquidGlass(Circle(), interactive: true)
-                            }
-                            .buttonStyle(.plain)
-                            .help("刷新直播 (⌘R)")
-                        }
-                    }
-                    .padding(22)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 20)
+                    .padding(.top, 6)
                 }
                 .background {
                     if isActive && activeRoom == nil {
@@ -104,6 +105,16 @@ struct LiveView: View {
                             .opacity(0)
                             .allowsHitTesting(false)
                     }
+                }
+                .onChange(of: navigation.scrollToTopNonce) { _, _ in
+                    guard isActive && activeRoom == nil else { return }
+                    withAnimation(.snappy(duration: 0.28)) {
+                        scroll.scrollTo(ScrollTop.id, anchor: .top)
+                    }
+                }
+                .onChange(of: navigation.refreshNonce) { _, _ in
+                    guard isActive && activeRoom == nil else { return }
+                    refreshNonce += 1
                 }
                 .onChange(of: isActive, initial: true) { _, active in
                     if active {
@@ -118,28 +129,28 @@ struct LiveView: View {
                 activeRoom = nil
             }
         }
-        .onChange(of: navigation.liveCategory) { _, _ in
-            if activeRoom != nil {
-                activeRoom = nil
+        .onChange(of: navigation.liveSearchSubmitNonce) { _, _ in
+            if looksLikeDirectRoom || filteredRooms.isEmpty {
+                openDirectRoom()
+            } else if let first = filteredRooms.first {
+                activeRoom = first
             }
         }
-        .task(id: "\(auth.contentKey ?? "")-\(navigation.liveCategory.id)-\(refreshNonce)") {
+        .task(id: "\(auth.contentKey ?? "")-\(refreshNonce)") {
             guard auth.contentKey != nil else { return }
-            if let loaded = try? await auth.client.liveCategories(), !loaded.isEmpty {
-                navigation.liveCategories = loaded
-                if !loaded.contains(navigation.liveCategory) {
-                    navigation.liveCategory = loaded[0]
-                }
-            }
             await reloadSquare()
         }
     }
 
+    private func openDirectRoom() {
+        guard let room = LiveRoomLink.parse(navigation.liveSearchText, region: auth.region) else { return }
+        activeRoom = room
+    }
+
     private func reloadSquare() async {
         let client = auth.client
-        let categoryID = navigation.liveCategory.id
         await feed.reset { cursor, _ in
-            try await client.liveFeed(category: categoryID, cursor: cursor)
+            try await client.liveFeed(category: LiveCategory.recommend.id, cursor: cursor)
         }
     }
 }
@@ -155,9 +166,7 @@ private struct LiveRoomCard: View {
                 .aspectRatio(3.0 / 4.0, contentMode: .fit)
                 .overlay {
                     if let url = room.coverURL {
-                        AsyncImage(url: url) { image in
-                            image.resizable().scaledToFill()
-                        } placeholder: {
+                        CachedAsyncImage(url: url, maxPixelSize: 520, contentMode: .fill) {
                             Color.secondary.opacity(0.15)
                         }
                         .clipped()
@@ -190,7 +199,7 @@ private struct LiveRoomCard: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .liquidGlass(Capsule(), tint: Color.accentColor)
+                    .background(Color.accentColor.opacity(0.88), in: Capsule())
                     .padding(10)
                 }
 
@@ -213,8 +222,13 @@ private struct LiveRoomCard: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
         }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.76))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .liquidGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+        )
+        .compositingGroup()
     }
 }
 
@@ -352,8 +366,9 @@ private struct LiveRoomDetailView: View {
                 .help("重新连接直播")
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.leading, 82)
+        .padding(.trailing, 18)
+        .padding(.vertical, 10)
     }
 
     private func loadStream() async {

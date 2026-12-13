@@ -15,7 +15,7 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var appearance = appearance
 
-        SecondaryPageContainer(isShowingDetail: showingNoteLayout) {
+        SecondaryPageContainer(isShowingDetail: showingNoteLayout, hidesTopBar: false) {
             Form {
                 Section("外观与排版") {
                     VStack(alignment: .leading, spacing: 12) {

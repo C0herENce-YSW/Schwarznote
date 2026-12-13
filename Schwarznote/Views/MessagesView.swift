@@ -26,6 +26,7 @@ struct MessagesView: View {
     let isActive: Bool
 
     @Environment(AuthModel.self) private var auth
+    @Environment(AppNavigation.self) private var navigation
     @Environment(ShortcutCenter.self) private var shortcuts
     @State private var tab = InboxTab.chats
     @State private var chats = Pager<Chat>()
@@ -66,6 +67,14 @@ struct MessagesView: View {
             case .notifications(let kind):
                 notificationsList(kind: kind)
             }
+        }
+        .onChange(of: navigation.refreshNonce) { _, _ in
+            guard isActive else { return }
+            refreshNonce += 1
+        }
+        .onChange(of: navigation.scrollToTopNonce) { _, _ in
+            guard isActive else { return }
+            shortcuts.backToTopHandler?()
         }
         .task(id: "\(auth.contentKey ?? "")-\(tab.title)-\(refreshNonce)") {
             guard auth.contentKey != nil else { return }
@@ -358,15 +367,13 @@ struct NotificationCard: View {
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
         }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.76))
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .liquidGlass(RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
-        .shadow(
-            color: .black.opacity(isHovered ? 0.16 : 0.06),
-            radius: isHovered ? 12 : 4,
-            y: isHovered ? 4 : 2
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(isHovered ? 0.2 : 0.08), lineWidth: 1)
         )
-        .scaleEffect(isHovered ? 1.012 : 1)
-        .animation(.easeOut(duration: 0.15), value: isHovered)
+        .compositingGroup()
         .onHover { isHovered = $0 }
     }
 
@@ -375,9 +382,7 @@ struct NotificationCard: View {
             .aspectRatio(4.0 / 3.0, contentMode: .fit)
             .overlay {
                 if let url = message.imageURL {
-                    AsyncImage(url: url) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: {
+                    CachedAsyncImage(url: url, maxPixelSize: 480, contentMode: .fill) {
                         fallbackGradient
                     }
                     .clipped()
@@ -436,10 +441,9 @@ struct NotificationCard: View {
                 .lineLimit(1)
         }
         .foregroundStyle(.white)
-        .shadow(color: .black.opacity(0.35), radius: 2, y: 1)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .liquidGlass(Capsule(), tint: badgeTint.opacity(0.75))
+        .background(badgeTint.opacity(0.85), in: Capsule())
     }
 
     private var fallbackGradient: some View {
